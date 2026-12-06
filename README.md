@@ -229,8 +229,12 @@ cargo test
 cargo build --release
 ```
 
-The suite has 133 tests (`cargo test`): 122 run by default, 11 are ignored
-because they need a database or network access.
+The suite has 134 tests (`cargo test`): 123 run by default, including a
+PostgreSQL integration test that exercises the migrations and queries against
+a real database. The 11 ignored tests are documented property-test
+counterexamples plus one benchmark.
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 Windows helpers in `scripts/`: `build-linux.ps1` cross-compiles a ready-to-copy
 Linux folder with Zig, `package-linux.ps1` assembles the release package,

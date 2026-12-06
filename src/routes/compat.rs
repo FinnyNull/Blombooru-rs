@@ -1565,7 +1565,12 @@ async fn extract_archive(state: &AppState, upload_id: &str) -> AppResult<Vec<Val
             if files.len() >= MAX_ENTRIES {
                 return Err(AppError::BadRequest("Archive has too many files".into()));
             }
-            let name = entry.name().to_owned();
+            let name = entry
+                .name()
+                .map_err(|error| {
+                    AppError::BadRequest(format!("Invalid archive entry name: {error}"))
+                })?
+                .to_string();
             add_extracted_file(&original, &name, &mut entry, &mut files, &mut remaining)?;
         }
     } else if bytes.starts_with(&[0x1f, 0x8b])
@@ -1880,7 +1885,10 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
         let mut file = archive
             .by_index(index)
             .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry: {error}")))?;
-        let name = file.name().to_owned();
+        let name = file
+            .name()
+            .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry name: {error}")))?
+            .to_string();
         if !name.starts_with("custom_themes/") || !name.ends_with(".css") {
             continue;
         }
@@ -1908,7 +1916,10 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
         let mut file = archive
             .by_index(index)
             .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry: {error}")))?;
-        let name = file.name().to_owned();
+        let name = file
+            .name()
+            .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry name: {error}")))?
+            .to_string();
         if !name.starts_with("media/") || name.ends_with('/') {
             continue;
         }

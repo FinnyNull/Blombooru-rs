@@ -983,3 +983,95 @@ fn avif_encode_speed_bench() {
         );
     }
 }
+
+/// Exercises the real PostgreSQL schema: migrations, inserts, tag filtering
+/// and lookups. Skipped unless `TEST_DATABASE_URL` is set; CI provides a
+/// disposable `postgres:17` service.
+#[tokio::test]
+async fn postgres_schema_and_media_round_trip() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL is not set; skipping PostgreSQL integration test");
+        return;
+    };
+    let pool = crate::db::connect(&url).await.expect("connect and migrate");
+
+    sqlx::query("TRUNCATE media_tags, tags, media RESTART IDENTITY CASCADE")
+        .execute(&pool)
+        .await
+        .expect("truncate fixture tables");
+
+    let media_id: i64 = sqlx::query_scalar(
+        "INSERT INTO media \
+         (filename, path, hash, file_type, mime_type, file_size, width, height, rating) \
+         VALUES ('test.jpg', 'original/test.jpg', repeat('a', 64), 'image', 'image/jpeg', 1234, 1920, 1080, 'safe') \
+         RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("insert media");
+
+    let tag_id: i64 = sqlx::query_scalar(
+        "INSERT INTO tags (name, category, post_count) \
+         VALUES ('test_tag', 'general', 1) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("insert tag");
+
+    sqlx::query("INSERT INTO media_tags (media_id, tag_id) VALUES ($1, $2)")
+        .bind(media_id)
+        .bind(tag_id)
+        .execute(&pool)
+        .await
+        .expect("link tag");
+
+    let (items, total) =
+        crate::db::list_media(&pool, &[], &[], &[], "uploaded_at", "desc", 1, 10, None)
+            .await
+            .expect("list media");
+    assert_eq!(total, 1);
+    assert_eq!(items[0].id, media_id);
+    assert_eq!(items[0].filename, "test.jpg");
+
+    let (filtered, filtered_total) = crate::db::list_media(
+        &pool,
+        &["test_tag".to_owned()],
+        &[],
+        &[],
+        "uploaded_at",
+        "desc",
+        1,
+        10,
+        None,
+    )
+    .await
+    .expect("filter by tag");
+    assert_eq!(filtered_total, 1);
+    assert_eq!(filtered[0].id, media_id);
+
+    let (_, missing_total) = crate::db::list_media(
+        &pool,
+        &["missing_tag".to_owned()],
+        &[],
+        &[],
+        "uploaded_at",
+        "desc",
+        1,
+        10,
+        None,
+    )
+    .await
+    .expect("filter by unknown tag");
+    assert_eq!(missing_total, 0);
+
+    let tags = crate::db::media_tags(&pool, media_id)
+        .await
+        .expect("load media tags");
+    assert!(tags.iter().any(|tag| tag.name == "test_tag"));
+
+    let found = crate::db::find_media(&pool, media_id)
+        .await
+        .expect("find media")
+        .expect("media row exists");
+    assert_eq!(found.filename, "test.jpg");
+}

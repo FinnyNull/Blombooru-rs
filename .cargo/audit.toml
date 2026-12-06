@@ -1,0 +1,10 @@
+# cargo-audit configuration.
+#
+# Both advisories below are for optional dependencies that appear in
+# Cargo.lock but are never compiled into this project: SQLx is built with the
+# PostgreSQL backend only, and JWTs are signed with HS256 (no RSA code path).
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0459", # libsqlite3-sys: optional sqlx SQLite backend, not enabled
+    "RUSTSEC-2023-0071", # rsa: optional JSON Web Token RSA support, not used
+]

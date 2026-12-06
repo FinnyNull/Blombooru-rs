@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
-use zip::write::{FileOptions, ZipWriter};
+use zip::write::{SimpleFileOptions, ZipWriter};
 use zip::CompressionMethod;
 
 use crate::error::{AppError, AppResult};
@@ -214,8 +214,8 @@ fn zip_error(error: zip::result::ZipError) -> AppError {
     AppError::Internal(format!("Backup ZIP error: {error}"))
 }
 
-fn stored_options() -> FileOptions<'static, ()> {
-    FileOptions::default()
+fn stored_options() -> SimpleFileOptions {
+    SimpleFileOptions::default()
         .compression_method(CompressionMethod::Stored)
         .large_file(true)
 }
