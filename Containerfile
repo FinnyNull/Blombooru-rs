@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1
+
+FROM rust:1-bookworm AS builder
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+COPY migrations ./migrations
+COPY frontend ./frontend
+RUN cargo build --release --bin blombooru-rs
+
+FROM docker.io/library/debian:trixie-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg libheif-examples libonnxruntime1.21 \
+    && rt_lib="$(find /usr/lib -name 'libonnxruntime.so*' -print -quit)" \
+    && test -n "$rt_lib" \
+    && ln -s "$rt_lib" /usr/local/lib/libonnxruntime.so.1 \
+    && ldconfig \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app/media/original /app/media/thumbnails /app/data \
+    && chown -R appuser:appuser /app
+
+COPY --from=builder /app/target/release/blombooru-rs /usr/local/bin/blombooru-rs
+COPY --chown=appuser:appuser frontend /app/frontend
+COPY --chown=appuser:appuser migrations /app/migrations
+
+USER appuser
+WORKDIR /app
+ENV RUST_LOG=info \
+    DATA_DIR=/app/data \
+    MEDIA_DIR=/app/media \
+    FRONTEND_DIR=/app/frontend \
+    ORT_DYLIB_PATH=/usr/local/lib/libonnxruntime.so.1 \
+    PORT=8000
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl --fail --silent http://127.0.0.1:8000/api/health || exit 1
+CMD ["blombooru-rs"]

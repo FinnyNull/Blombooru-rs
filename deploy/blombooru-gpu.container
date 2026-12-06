@@ -1,0 +1,42 @@
+[Unit]
+Description=Blombooru Rust (PostgreSQL-backed, CUDA AI tagging)
+After=blombooru-gpu-build.service blombooru-postgres.service
+Requires=blombooru-gpu-build.service blombooru-postgres.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Container]
+ContainerName=blombooru
+Image=localhost/blombooru-rs-gpu:latest
+Pull=never
+Network=blombooru.network
+# Requires NVIDIA Container Toolkit with CDI enabled for rootless Podman.
+AddDevice=nvidia.com/gpu=all
+GroupAdd=keep-groups
+SecurityLabelDisable=true
+User=0
+Group=0
+PublishPort=8080:8080
+Volume=/srv/blombooru/data:/data
+Volume=/srv/blombooru/media:/media
+Environment=DEMO_MODE=false
+Environment=DATABASE_URL=postgres://postgres:__POSTGRES_PASSWORD__@blombooru-postgres:5432/blombooru
+Environment=APP_NAME=Blombooru
+Environment=DATA_DIR=/data
+Environment=MEDIA_DIR=/media
+Environment=FRONTEND_DIR=/app/frontend
+Environment=BLOMBOORU_AI_TAGGER_IDLE_TIMEOUT=60
+Environment=BLOMBOORU_WD_TAGGER_DEVICE=cuda
+Environment=BLOMBOORU_WD_TAGGER_DEVICE_ID=0
+Environment=ORT_DYLIB_PATH=/opt/onnxruntime/lib/libonnxruntime.so.1
+Environment=LD_LIBRARY_PATH=/opt/onnxruntime/lib
+LogDriver=journald
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

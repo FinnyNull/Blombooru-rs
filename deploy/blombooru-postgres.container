@@ -1,0 +1,30 @@
+[Unit]
+Description=Blombooru PostgreSQL database
+After=blombooru-network.service
+Requires=blombooru-network.service
+
+[Container]
+ContainerName=blombooru-postgres
+Image=docker.io/library/postgres:17-alpine
+Network=blombooru.network
+UserNS=keep-id
+User=%U
+Group=%G
+Environment=POSTGRES_USER=postgres
+Environment=POSTGRES_PASSWORD=__POSTGRES_PASSWORD__
+Environment=PGPASSWORD=__POSTGRES_PASSWORD__
+Environment=POSTGRES_DB=blombooru
+Volume=/srv/blombooru/pgdata:/var/lib/postgresql/data:Z
+HealthCmd=pg_isready -U postgres -d blombooru
+HealthInterval=5s
+HealthTimeout=5s
+HealthRetries=20
+LogDriver=journald
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

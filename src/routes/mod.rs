@@ -1,0 +1,11 @@
+pub mod ai_tagger;
+pub mod albums;
+pub mod auth;
+pub mod compat;
+pub mod demo;
+pub mod media;
+pub mod pages;
+pub mod system;
+pub mod tags;
+pub mod uploads;
+pub mod url_import;

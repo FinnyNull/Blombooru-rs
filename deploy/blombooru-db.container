@@ -1,0 +1,35 @@
+[Unit]
+Description=Blombooru Rust (PostgreSQL-backed)
+After=blombooru-build.service blombooru-postgres.service
+Requires=blombooru-build.service blombooru-postgres.service
+StartLimitIntervalSec=300
+StartLimitBurst=10
+
+[Container]
+ContainerName=blombooru
+Image=localhost/blombooru-rs:latest
+Pull=never
+Network=blombooru.network
+UserNS=keep-id
+User=%U
+Group=%G
+PublishPort=8080:8080
+Volume=/srv/blombooru/data:/data:Z
+Volume=/srv/blombooru/media:/media:Z
+Environment=DEMO_MODE=false
+Environment=DATABASE_URL=postgres://postgres:__POSTGRES_PASSWORD__@blombooru-postgres:5432/blombooru
+Environment=APP_NAME=Blombooru
+Environment=DATA_DIR=/data
+Environment=MEDIA_DIR=/media
+Environment=FRONTEND_DIR=/app/frontend
+Environment=BLOMBOORU_AI_TAGGER_IDLE_TIMEOUT=60
+LogDriver=journald
+NoNewPrivileges=true
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

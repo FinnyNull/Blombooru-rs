@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Blombooru backup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=blombooru-backup.service
+
+[Install]
+WantedBy=timers.target

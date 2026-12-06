@@ -1,0 +1,16 @@
+# Never ship local build output, data, secrets or benchmark artifacts.
+.env
+.env.*
+!.env.example
+data/
+media/
+backups/
+dist/
+target/
+.git/
+.github/
+bench/
+node_modules/
+tailwind/tailwindcss*
+*.log
+*.tar.gz

@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1
+
+# Image for the prebuilt x86_64 glibc binary produced by scripts/build-linux.ps1.
+# No Rust compilation happens here; only runtime dependencies are installed.
+FROM docker.io/library/debian:trixie-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg libheif-examples libonnxruntime1.21 \
+    && rt_lib="$(find /usr/lib -name 'libonnxruntime.so*' -print -quit)" \
+    && test -n "$rt_lib" \
+    && ln -s "$rt_lib" /usr/local/lib/libonnxruntime.so.1 \
+    && ldconfig \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app /data /media/original /media/cache /media/thumbnails /media/transcoded \
+    && chown -R appuser:appuser /app /data /media
+
+WORKDIR /app
+COPY blombooru-rs /app/blombooru-rs
+COPY frontend /app/frontend
+COPY LICENSE ACKNOWLEDGEMENTS.md /app/
+COPY migrations /app/migrations
+RUN chmod +x /app/blombooru-rs
+
+USER appuser
+ENV RUST_LOG=info \
+    PORT=8080 \
+    DEMO_MODE=true \
+    DATA_DIR=/data \
+    MEDIA_DIR=/media \
+    FRONTEND_DIR=/app/frontend \
+    ORT_DYLIB_PATH=/usr/local/lib/libonnxruntime.so.1
+EXPOSE 8080
+CMD ["/app/blombooru-rs"]

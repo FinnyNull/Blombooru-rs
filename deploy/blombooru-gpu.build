@@ -1,0 +1,12 @@
+[Unit]
+Description=Build the Blombooru Rust GPU container image
+
+[Build]
+ImageTag=localhost/blombooru-rs-gpu:latest
+File=Containerfile.gpu
+SetWorkingDirectory=/srv/blombooru/app
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=900

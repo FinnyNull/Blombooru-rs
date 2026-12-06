@@ -1,0 +1,46 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Containerfile
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8080}:8000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-blombooru}
+      SECRET_KEY: ${SECRET_KEY:-}
+      APP_NAME: ${APP_NAME:-Blombooru}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-512}
+      BLOMBOORU_AI_TAGGER_IDLE_TIMEOUT: ${BLOMBOORU_AI_TAGGER_IDLE_TIMEOUT:-60}
+      DATA_DIR: /app/data
+      MEDIA_DIR: /app/media
+      FRONTEND_DIR: /app/frontend
+    volumes:
+      - media:/app/media
+      - data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: docker.io/library/postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: ${POSTGRES_DB:-blombooru}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-blombooru}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  media:
+  data:
+  pgdata:

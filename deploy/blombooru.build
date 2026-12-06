@@ -1,0 +1,12 @@
+[Unit]
+Description=Build the Blombooru Rust container image
+
+[Build]
+ImageTag=localhost/blombooru-rs:latest
+File=Containerfile
+SetWorkingDirectory=/srv/blombooru/app
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=900

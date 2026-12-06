@@ -1,0 +1,6 @@
+[Unit]
+Description=Blombooru PostgreSQL and data backup
+
+[Service]
+Type=oneshot
+ExecStart=/srv/blombooru/app/backup.sh

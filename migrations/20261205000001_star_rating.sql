@@ -1,0 +1,3 @@
+ALTER TABLE media
+    ADD COLUMN star_rating SMALLINT NOT NULL DEFAULT 0
+    CHECK (star_rating BETWEEN 0 AND 5);

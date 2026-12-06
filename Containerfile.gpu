@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1
+
+# Slim GPU image: Ubuntu 24.04 plus only the CUDA/cuDNN libraries that ONNX
+# Runtime's CUDA execution provider links against. The host NVIDIA driver is
+# supplied through CDI, so no full CUDA toolkit or cuda-compat package is needed.
+FROM docker.io/library/ubuntu:24.04 AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates curl gnupg2 ffmpeg libgomp1 unzip libheif-examples libheif-plugin-libde265 \
+    && curl -fsSL https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/3bf863cc.pub \
+        | gpg --dearmor -o /usr/share/keyrings/nvidia-cuda.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/nvidia-cuda.gpg] https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64 /" \
+        > /etc/apt/sources.list.d/cuda.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        cuda-cudart-12-6 cuda-nvrtc-12-6 libcublas-12-6 libcufft-12-6 \
+        libcurand-12-6 libcudnn9-cuda-12 \
+    && apt-mark hold libcublas-12-6 libcudnn9-cuda-12 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app /data /media/original /media/cache /media/thumbnails /media/transcoded /opt/onnxruntime/lib \
+    && chown -R appuser:appuser /app /data /media
+
+# Official ONNX Runtime GPU native package (includes the CUDA execution provider).
+RUN curl -fsSL \
+        "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.22.1/microsoft.ml.onnxruntime.gpu.linux.1.22.1.nupkg" \
+        -o /tmp/onnxruntime-gpu.nupkg \
+    && unzip -q /tmp/onnxruntime-gpu.nupkg 'runtimes/linux-x64/native/*' -d /tmp/onnxruntime-gpu \
+    && cp -a /tmp/onnxruntime-gpu/runtimes/linux-x64/native/. /opt/onnxruntime/lib/ \
+    && ln -sf libonnxruntime.so /opt/onnxruntime/lib/libonnxruntime.so.1 \
+    && rm -rf /tmp/onnxruntime-gpu /tmp/onnxruntime-gpu.nupkg \
+    && echo /opt/onnxruntime/lib > /etc/ld.so.conf.d/onnxruntime.conf \
+    && ldconfig \
+    && rm -f /opt/onnxruntime/lib/libonnxruntime_providers_tensorrt.so
+
+WORKDIR /app
+COPY blombooru-rs /app/blombooru-rs
+COPY frontend /app/frontend
+COPY LICENSE ACKNOWLEDGEMENTS.md /app/
+COPY migrations /app/migrations
+RUN chmod +x /app/blombooru-rs
+
+# Run as uid 0 inside the rootless user namespace so bind mounts stay writable.
+ENV RUST_LOG=info \
+    PORT=8080 \
+    DATA_DIR=/data \
+    MEDIA_DIR=/media \
+    FRONTEND_DIR=/app/frontend \
+    ORT_DYLIB_PATH=/opt/onnxruntime/lib/libonnxruntime.so.1 \
+    LD_LIBRARY_PATH=/opt/onnxruntime/lib \
+    BLOMBOORU_WD_TAGGER_DEVICE=cuda
+EXPOSE 8080
+CMD ["/app/blombooru-rs"]
