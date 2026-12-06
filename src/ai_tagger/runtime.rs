@@ -225,7 +225,13 @@ fn requested_device() -> String {
 }
 
 pub fn cuda_available() -> bool {
-    *CUDA_AVAILABLE.get_or_init(|| ep::CUDA::is_available().unwrap_or(false))
+    *CUDA_AVAILABLE.get_or_init(|| {
+        // Probing CUDA touches the ONNX Runtime environment, which is optional.
+        if !runtime_available() {
+            return false;
+        }
+        ep::CUDA::is_available().unwrap_or(false)
+    })
 }
 
 /// Reported by `/api/ai-tagger/status` so the UI can show which device will
@@ -312,11 +318,23 @@ fn ort_environment() -> AppResult<Arc<Environment>> {
                 }
             });
             let path = path.ok_or_else(|| "ORT_DYLIB_PATH is not set".to_string())?;
-            ort::init_from(path)
-                .map_err(|error| error.to_string())?
-                .build()
-                .map(Arc::new)
-                .map_err(|error| error.to_string())
+            // ONNX Runtime is optional: a missing library must report
+            // "unavailable" rather than take the process down. `init_from`
+            // panics when the dylib cannot be loaded, so check absolute paths
+            // up front and contain any remaining panic.
+            if Path::new(&path).is_absolute() && !Path::new(&path).exists() {
+                return Err(format!("ONNX Runtime library not found at {path}"));
+            }
+            let init =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ort::init_from(&path)));
+            match init {
+                Ok(Ok(builder)) => builder
+                    .build()
+                    .map(Arc::new)
+                    .map_err(|error| error.to_string()),
+                Ok(Err(error)) => Err(format!("failed to load ONNX Runtime from {path}: {error}")),
+                Err(_) => Err(format!("failed to load ONNX Runtime from {path}")),
+            }
         })
         .clone()
         .map_err(AppError::Internal)
