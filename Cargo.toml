@@ -45,7 +45,7 @@ thiserror = "2.0"
 tokio = { version = "1.44", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tower = "0.5"
-tower-http = { version = "0.6", features = ["fs", "trace", "compression-gzip", "set-header", "cors"] }
+tower-http = { version = "0.7", features = ["fs", "trace", "compression-gzip", "set-header", "cors"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2.5"
