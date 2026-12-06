@@ -24,7 +24,7 @@ globset = "0.4"
 hex = "0.4"
 http = "1.3"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff", "avif", "rayon"] }
-infer = "0.19"
+infer = "0.22"
 jsonwebtoken = "9"
 kamadak-exif = "0.6"
 libc = "0.2"
