@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.31] - 2026-12-07
+
 ### Changed
 
 - Updated dependencies: `http` 1.6, `infer` 0.22, `jsonwebtoken` 12 (adapting
@@ -51,5 +53,6 @@ First published snapshot of the Rust port.
   application (see `bench/RESULTS.md`).
 - CI (fmt, clippy, tests), gitleaks secret scanning and a container build.
 
-[Unreleased]: https://github.com/FinnyNull/Blombooru-rs/compare/v0.1.30...HEAD
+[Unreleased]: https://github.com/FinnyNull/Blombooru-rs/compare/v0.1.31...HEAD
+[0.1.31]: https://github.com/FinnyNull/Blombooru-rs/releases/tag/v0.1.31
 [0.1.30]: https://github.com/FinnyNull/Blombooru-rs/releases/tag/v0.1.30

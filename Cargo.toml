@@ -1,6 +1,6 @@
 [package]
 name = "blombooru-rs"
-version = "0.1.30"
+version = "0.1.31"
 edition = "2021"
 rust-version = "1.92"
 description = "Unofficial Rust reimplementation of the Blombooru personal media booru"
