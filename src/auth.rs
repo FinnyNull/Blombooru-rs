@@ -49,11 +49,8 @@ pub fn create_token(state: &AppState, username: &str, version: i32) -> AppResult
         iat: now.timestamp(),
         ver: version,
     };
-    Ok(encode(
-        &Header::new(Algorithm::HS256),
-        &claims,
-        &EncodingKey::from_secret(&state.inner.config.secret_key),
-    )?)
+    let key = EncodingKey::from_secret(state.inner.config.secret_key.as_slice())?;
+    Ok(encode(&Header::new(Algorithm::HS256), &claims, &key)?)
 }
 
 pub fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
@@ -158,11 +155,10 @@ async fn user_from_token(
     token: &str,
 ) -> AppResult<Option<User>> {
     let validation = Validation::new(Algorithm::HS256);
-    let data = match decode::<Claims>(
-        token,
-        &DecodingKey::from_secret(&state.inner.config.secret_key),
-        &validation,
-    ) {
+    let Ok(key) = DecodingKey::from_secret(state.inner.config.secret_key.as_slice()) else {
+        return Ok(None);
+    };
+    let data = match decode::<Claims>(token, &key, &validation) {
         Ok(data) => data,
         Err(_) => return Ok(None),
     };

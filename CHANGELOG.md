@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Updated dependencies: `http` 1.6, `infer` 0.22, `jsonwebtoken` 12 (adapting
+  to the fallible `from_secret`), `sha2` 0.11 and `tower-http` 0.7.
+- Updated GitHub Actions to their current major versions.
+
 ### Added
 
 - PostgreSQL integration test that runs the migrations and queries against a
