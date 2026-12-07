@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- JWT signing and verification no longer panic with `jsonwebtoken` 12: the
+  crate now enables its `rust_crypto` provider. Login and session cookies in
+  the `v0.1.31` image were affected; `v0.1.32` supersedes it.
 - Media pages no longer prefetch the full-size previous/next images on load;
   the toolkit prefetches only after hovering or focusing a navigation button.
 - Previous/next navigation now follows the gallery's filters, sort order,
