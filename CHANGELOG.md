@@ -16,6 +16,10 @@ All notable changes to this project are documented here. The format follows
 - Previous/next navigation now follows the gallery's filters, sort order,
   parent-only view and album order instead of raw media IDs.
 
+### Security
+
+- Updated `serde_json` past RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
 ## [0.1.31] - 2026-12-07
 
 ### Changed
