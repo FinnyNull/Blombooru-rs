@@ -161,6 +161,12 @@ Object.assign(MediaViewer.prototype, {
 
         const fallbackOrder = urlParams.get('fallback_order');
         if (fallbackOrder) queryParams.set('fallback_order', fallbackOrder);
+
+        // The gallery hides children client-side ("Only parents"); keep the
+        // previous/next buttons on the same visible set.
+        if (window.BlombooruToolkit && window.BlombooruToolkit.isOn('only-parents')) {
+            queryParams.set('parents_only', '1');
+        }
     },
 
     async loadMediaAlbums() {

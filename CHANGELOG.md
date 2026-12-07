@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Media pages no longer prefetch the full-size previous/next images on load;
+  the toolkit prefetches only after hovering or focusing a navigation button.
+- Previous/next navigation now follows the gallery's filters, sort order,
+  parent-only view and album order instead of raw media IDs.
+
 ## [0.1.31] - 2026-12-07
 
 ### Changed

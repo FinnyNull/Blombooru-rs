@@ -1,5 +1,5 @@
 use crate::error::AppResult;
-use crate::models::{Album, Media, Tag, User};
+use crate::models::{AdjacentMedia, Album, Media, Tag, User};
 use crate::settings::Settings;
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, Postgres, QueryBuilder};
@@ -524,6 +524,32 @@ pub async fn album_media(
     .fetch_all(pool)
     .await?;
     Ok((media, total))
+}
+
+/// Previous/next media inside an album, following the album's own ordering.
+pub async fn adjacent_in_album(
+    pool: &PgPool,
+    album_id: i64,
+    id: i64,
+    parents_only: bool,
+) -> AppResult<Option<AdjacentMedia>> {
+    Ok(sqlx::query_as::<_, AdjacentMedia>(
+        "SELECT prev_id, prev_hash, prev_rating, next_id, next_hash, next_rating FROM (\
+         SELECT m.id, m.hash, m.rating::text AS rating, \
+         lag(m.id) OVER w AS prev_id, lag(m.hash) OVER w AS prev_hash, \
+         lag(m.rating::text) OVER w AS prev_rating, \
+         lead(m.id) OVER w AS next_id, lead(m.hash) OVER w AS next_hash, \
+         lead(m.rating::text) OVER w AS next_rating \
+         FROM album_media am JOIN media m ON m.id = am.media_id \
+         WHERE am.album_id = $1 AND (NOT $3 OR m.parent_id IS NULL) \
+         WINDOW w AS (ORDER BY am.sort_position NULLS LAST, am.added_at DESC, am.media_id DESC)\
+         ) neighbours WHERE neighbours.id = $2",
+    )
+    .bind(album_id)
+    .bind(id)
+    .bind(parents_only)
+    .fetch_optional(pool)
+    .await?)
 }
 
 pub async fn add_media_to_album(pool: &PgPool, album_id: i64, media_id: i64) -> AppResult<()> {

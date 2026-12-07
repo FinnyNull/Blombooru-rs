@@ -2,6 +2,9 @@ use crate::auth::{hash_password, verify_password};
 use crate::media::{extension, image_dimensions, load_image, media_type, sanitize_filename};
 use crate::search::parse;
 
+/// Serializes tests that truncate and seed the shared PostgreSQL test database.
+static DB_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[test]
 fn parses_tags_and_qualifiers() {
     let query = parse(
@@ -993,6 +996,7 @@ async fn postgres_schema_and_media_round_trip() {
         eprintln!("TEST_DATABASE_URL is not set; skipping PostgreSQL integration test");
         return;
     };
+    let _guard = DB_TEST_LOCK.lock().await;
     let pool = crate::db::connect(&url).await.expect("connect and migrate");
 
     sqlx::query("TRUNCATE media_tags, tags, media RESTART IDENTITY CASCADE")
@@ -1074,4 +1078,164 @@ async fn postgres_schema_and_media_round_trip() {
         .expect("find media")
         .expect("media row exists");
     assert_eq!(found.filename, "test.jpg");
+}
+
+async fn insert_adjacency_media(
+    pool: &sqlx::PgPool,
+    name: &str,
+    rating: &str,
+    uploaded_at: &str,
+) -> i64 {
+    sqlx::query_scalar::<_, i64>(
+        "INSERT INTO media \
+         (filename, path, hash, file_type, mime_type, file_size, width, height, rating, uploaded_at) \
+         VALUES ($1, $2, $3, 'image', 'image/jpeg', 1000, 100, 100, \
+                 $4::rating_enum, $5::timestamptz) \
+         RETURNING id",
+    )
+    .bind(name)
+    .bind(format!("original/{name}"))
+    .bind(format!("{name:0>64}"))
+    .bind(rating)
+    .bind(uploaded_at)
+    .fetch_one(pool)
+    .await
+    .expect("insert media")
+}
+
+/// Adjacent navigation must follow the filtering and ordering of the gallery
+/// the user came from, not raw insertion order.
+#[tokio::test]
+async fn postgres_adjacency_follows_gallery_context() {
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("TEST_DATABASE_URL is not set; skipping adjacency test");
+        return;
+    };
+    let _guard = DB_TEST_LOCK.lock().await;
+    let pool = crate::db::connect(&url).await.expect("connect and migrate");
+
+    sqlx::query("TRUNCATE media_tags, tags, media, album_media, albums RESTART IDENTITY CASCADE")
+        .execute(&pool)
+        .await
+        .expect("truncate fixture tables");
+
+    let a = insert_adjacency_media(&pool, "a.jpg", "safe", "2024-01-01T00:00:00Z").await;
+    let b = insert_adjacency_media(&pool, "b.jpg", "explicit", "2024-01-02T00:00:00Z").await;
+    let c = insert_adjacency_media(&pool, "c.jpg", "safe", "2024-01-03T00:00:00Z").await;
+
+    let settings = crate::settings::Settings::default();
+
+    // Default order is uploaded_at DESC: c (newest), then a (oldest).
+    let newest = crate::search::adjacent_for_query(&pool, c, "", Some("safe"), &settings)
+        .await
+        .expect("adjacent newest")
+        .expect("newest is in the safe set");
+    assert_eq!(newest.prev_id, None);
+    assert_eq!(newest.next_id, Some(a));
+
+    let oldest = crate::search::adjacent_for_query(&pool, a, "", Some("safe"), &settings)
+        .await
+        .expect("adjacent oldest")
+        .expect("oldest is in the safe set");
+    assert_eq!(oldest.prev_id, Some(c));
+    assert_eq!(oldest.next_id, None);
+
+    // Media outside the current filter have no neighbours in that context.
+    assert!(
+        crate::search::adjacent_for_query(&pool, b, "", Some("safe"), &settings)
+            .await
+            .expect("adjacent excluded")
+            .is_none()
+    );
+
+    // The same media under filename ASC is ordered differently.
+    let by_name = crate::search::adjacent_for_query(
+        &pool,
+        a,
+        " sort:filename order:asc",
+        Some("safe"),
+        &settings,
+    )
+    .await
+    .expect("adjacent by name")
+    .expect("a is in the safe set");
+    assert_eq!(by_name.prev_id, None);
+    assert_eq!(by_name.next_id, Some(c));
+
+    // Sort expressions with subqueries and bound seeds must also work inside
+    // the window definition.
+    for sort in ["tag_count", "random", "file_size"] {
+        let query = format!(" sort:{sort} order:desc");
+        assert!(
+            crate::search::adjacent_for_query(&pool, a, &query, Some("safe"), &settings)
+                .await
+                .expect("adjacent sort expression")
+                .is_some(),
+            "{sort} adjacency should still find the current item"
+        );
+    }
+
+    // Album order is independent of the gallery ordering.
+    let album_id: i64 =
+        sqlx::query_scalar("INSERT INTO albums (name) VALUES ('adjacency') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .expect("insert album");
+    for (media_id, position) in [(a, 10i32), (b, 20), (c, 30)] {
+        sqlx::query(
+            "INSERT INTO album_media (album_id, media_id, sort_position) VALUES ($1, $2, $3)",
+        )
+        .bind(album_id)
+        .bind(media_id)
+        .bind(position)
+        .execute(&pool)
+        .await
+        .expect("link album media");
+    }
+    let in_album = crate::db::adjacent_in_album(&pool, album_id, b, false)
+        .await
+        .expect("adjacent in album")
+        .expect("b is in the album");
+    assert_eq!(in_album.prev_id, Some(a));
+    assert_eq!(in_album.next_id, Some(c));
+
+    // Children are excluded from the gallery when "Only parents" is active.
+    let child = insert_adjacency_media(&pool, "child.jpg", "safe", "2024-01-04T00:00:00Z").await;
+    sqlx::query("UPDATE media SET parent_id = $1 WHERE id = $2")
+        .bind(a)
+        .bind(child)
+        .execute(&pool)
+        .await
+        .expect("set parent");
+    let with_child = crate::search::adjacent_for_query(&pool, c, "", Some("safe"), &settings)
+        .await
+        .expect("adjacent with child")
+        .expect("c is in the safe set");
+    assert_eq!(with_child.prev_id, Some(child));
+    let roots_only =
+        crate::search::adjacent_for_query(&pool, c, " parent:none", Some("safe"), &settings)
+            .await
+            .expect("adjacent roots only")
+            .expect("c is in the safe set");
+    assert_eq!(roots_only.prev_id, None);
+    assert_eq!(roots_only.next_id, Some(a));
+
+    // The album variant applies the same filter.
+    sqlx::query("INSERT INTO album_media (album_id, media_id, sort_position) VALUES ($1, $2, 40)")
+        .bind(album_id)
+        .bind(child)
+        .execute(&pool)
+        .await
+        .expect("link child album media");
+    let album_roots = crate::db::adjacent_in_album(&pool, album_id, c, true)
+        .await
+        .expect("adjacent album roots")
+        .expect("c is in the album");
+    assert_eq!(album_roots.prev_id, Some(b));
+    assert_eq!(album_roots.next_id, None);
+    let album_all = crate::db::adjacent_in_album(&pool, album_id, c, false)
+        .await
+        .expect("adjacent album all")
+        .expect("c is in the album");
+    assert_eq!(album_all.next_id, Some(child));
 }

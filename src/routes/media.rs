@@ -1170,25 +1170,60 @@ async fn related_media(
     Ok(Json(json!({ "items": items, "status": "ready" })))
 }
 
+#[derive(Debug, Deserialize, Default)]
+struct AdjacentQuery {
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    album_id: Option<i64>,
+    #[serde(default)]
+    q: Option<String>,
+    #[serde(default)]
+    rating: Option<String>,
+    #[serde(default)]
+    sort: Option<String>,
+    #[serde(default)]
+    order: Option<String>,
+    #[serde(default)]
+    parents_only: Option<String>,
+}
+
 async fn adjacent_media(
     State(state): State<AppState>,
     Path(id): Path<i64>,
+    Query(query): Query<AdjacentQuery>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let prev = sqlx::query_as::<_, (i64, String, String)>(
-        "SELECT id, hash, rating::text FROM media WHERE id < $1 ORDER BY id DESC LIMIT 1",
-    )
-    .bind(id)
-    .fetch_optional(state.pool()?)
-    .await?;
-    let next = sqlx::query_as::<_, (i64, String, String)>(
-        "SELECT id, hash, rating::text FROM media WHERE id > $1 ORDER BY id ASC LIMIT 1",
-    )
-    .bind(id)
-    .fetch_optional(state.pool()?)
-    .await?;
+    let pool = state.pool()?;
+    let parents_only = query
+        .parents_only
+        .as_deref()
+        .is_some_and(|value| !matches!(value, "" | "0" | "false"));
+    let row = if query.mode.as_deref() == Some("album") {
+        match query.album_id {
+            Some(album_id) => db::adjacent_in_album(pool, album_id, id, parents_only).await?,
+            None => None,
+        }
+    } else {
+        // Mirror the gallery list: the client sends the same q/rating/sort/order
+        // that produced the page the user came from.
+        let mut combined = query.q.clone().unwrap_or_default();
+        if let Some(sort) = query.sort.as_deref() {
+            search::validate_sort(sort)?;
+            combined.push_str(&format!(" sort:{sort}"));
+        }
+        if let Some(order) = query.order.as_deref() {
+            combined.push_str(&format!(" order:{order}"));
+        }
+        if parents_only {
+            combined.push_str(" parent:none");
+        }
+        let settings = state.inner.settings.read().await.clone();
+        search::adjacent_for_query(pool, id, &combined, query.rating.as_deref(), &settings).await?
+    };
+    let row = row.unwrap_or_default();
     Ok(Json(json!({
-        "prev_id": prev.as_ref().map(|row| row.0), "prev_hash": prev.as_ref().map(|row| row.1.clone()), "prev_rating": prev.as_ref().map(|row| row.2.clone()),
-        "next_id": next.as_ref().map(|row| row.0), "next_hash": next.as_ref().map(|row| row.1.clone()), "next_rating": next.as_ref().map(|row| row.2.clone())
+        "prev_id": row.prev_id, "prev_hash": row.prev_hash, "prev_rating": row.prev_rating,
+        "next_id": row.next_id, "next_hash": row.next_hash, "next_rating": row.next_rating
     })))
 }
 

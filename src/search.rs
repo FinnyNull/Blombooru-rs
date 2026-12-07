@@ -1,7 +1,8 @@
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::media::load_tags_for_response;
-use crate::models::{ListResponse, Media, MediaResponse};
+use crate::models::{AdjacentMedia, ListResponse, Media, MediaResponse};
+use crate::settings::Settings;
 use crate::state::AppState;
 use chrono::{DateTime, Duration as TimeDuration, NaiveDate, Utc};
 use regex::Regex;
@@ -294,6 +295,66 @@ pub async fn search_media(
 ) -> AppResult<(ListResponse<MediaResponse>, String)> {
     let pool = state.pool()?;
     let mut parsed = parse(query);
+    merge_rating_filter(&mut parsed, rating_filter);
+
+    let settings = state.inner.settings.read().await.clone();
+    let page = parsed.page.unwrap_or(1).clamp(1, 10_000);
+    let limit = parsed
+        .limit
+        .unwrap_or(settings.items_per_page)
+        .clamp(1, 500);
+    let similarities = resolve_similarities(pool, &parsed).await?;
+    let (base_sort, ascending, seed, ranked_hexes) =
+        resolve_ordering(&parsed, &settings, &similarities);
+
+    let mut count = QueryBuilder::<Postgres>::new("SELECT count(*) FROM media m WHERE 1=1");
+    let mut select = QueryBuilder::<Postgres>::new(media_select());
+    apply_filters(&mut count, &mut select, &parsed, &similarities);
+
+    let total = count.build_query_scalar::<i64>().fetch_one(pool).await?;
+
+    push_order(
+        &mut select,
+        &base_sort,
+        ascending,
+        &seed,
+        &parsed,
+        &ranked_hexes,
+    );
+    select
+        .push(" LIMIT ")
+        .push_bind(limit)
+        .push(" OFFSET ")
+        .push_bind((page - 1) * limit);
+    let media = select.build_query_as::<Media>().fetch_all(pool).await?;
+    let items = load_tags_for_response(pool, media).await?;
+    let pages = ((total + limit - 1) / limit).max(1);
+    let unfiltered_total = if total == 0
+        && (!parsed.ratings.is_empty()
+            || !parsed.include_tags.is_empty()
+            || !parsed.exclude_tags.is_empty()
+            || !parsed.meta.is_empty()
+            || !similarities.is_empty())
+    {
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM media")
+            .fetch_one(pool)
+            .await?
+    } else {
+        total
+    };
+    Ok((
+        ListResponse {
+            items,
+            total,
+            unfiltered_total,
+            page,
+            pages,
+        },
+        parsed.canonical,
+    ))
+}
+
+fn merge_rating_filter(parsed: &mut ParsedQuery, rating_filter: Option<&str>) {
     if let Some(rating_filter) = rating_filter {
         for value in rating_filter.split(',') {
             if let Some(rating) = normalize_rating_value(value) {
@@ -303,21 +364,15 @@ pub async fn search_media(
     }
     parsed.ratings.sort();
     parsed.ratings.dedup();
+}
 
-    let settings = state.inner.settings.read().await.clone();
-    let page = parsed.page.unwrap_or(1).clamp(1, 10_000);
-    let limit = parsed
-        .limit
-        .unwrap_or(settings.items_per_page)
-        .clamp(1, 500);
-    let similarities = resolve_similarities(pool, &parsed).await?;
-
-    let mut count = QueryBuilder::<Postgres>::new("SELECT count(*) FROM media m WHERE 1=1");
-    let mut select = QueryBuilder::<Postgres>::new(media_select());
-    apply_filters(&mut count, &mut select, &parsed, &similarities);
-
-    let total = count.build_query_scalar::<i64>().fetch_one(pool).await?;
-
+/// Resolve the effective sort/order exactly like the gallery list does, so
+/// adjacent navigation follows the same sequence.
+fn resolve_ordering(
+    parsed: &ParsedQuery,
+    settings: &Settings,
+    similarities: &[Similarity],
+) -> (String, bool, String, Vec<String>) {
     let has_query_order = parsed.sort.is_some() || parsed.order.is_some();
     let auto_similarity = !has_query_order && similarities.iter().any(|item| !item.negated);
     let raw_order = if auto_similarity {
@@ -366,46 +421,49 @@ pub async fn search_media(
         .filter(|item| !item.negated)
         .flat_map(|item| item.hexes.iter().cloned())
         .collect::<Vec<_>>();
+    (base_sort, ascending, seed, ranked_hexes)
+}
 
-    push_order(
-        &mut select,
+/// Previous/next media for `id` inside the same filtered and sorted result set
+/// as [`search_media`]. Returns `None` when `id` is not part of that context.
+pub async fn adjacent_for_query(
+    pool: &PgPool,
+    id: i64,
+    query: &str,
+    rating_filter: Option<&str>,
+    settings: &Settings,
+) -> AppResult<Option<AdjacentMedia>> {
+    let mut parsed = parse(query);
+    merge_rating_filter(&mut parsed, rating_filter);
+    let similarities = resolve_similarities(pool, &parsed).await?;
+    let (base_sort, ascending, seed, ranked_hexes) =
+        resolve_ordering(&parsed, settings, &similarities);
+
+    let mut sql = QueryBuilder::<Postgres>::new(
+        "SELECT prev_id, prev_hash, prev_rating, next_id, next_hash, next_rating FROM (\
+         SELECT m.id, m.hash, m.rating::text AS rating, \
+         lag(m.id) OVER w AS prev_id, lag(m.hash) OVER w AS prev_hash, \
+         lag(m.rating::text) OVER w AS prev_rating, \
+         lead(m.id) OVER w AS next_id, lead(m.hash) OVER w AS next_hash, \
+         lead(m.rating::text) OVER w AS next_rating \
+         FROM media m WHERE 1=1",
+    );
+    apply_filters_to(&mut sql, &parsed, &similarities);
+    sql.push(" WINDOW w AS (ORDER BY ");
+    push_order_expr(
+        &mut sql,
         &base_sort,
         ascending,
         &seed,
         &parsed,
         &ranked_hexes,
     );
-    select
-        .push(" LIMIT ")
-        .push_bind(limit)
-        .push(" OFFSET ")
-        .push_bind((page - 1) * limit);
-    let media = select.build_query_as::<Media>().fetch_all(pool).await?;
-    let items = load_tags_for_response(pool, media).await?;
-    let pages = ((total + limit - 1) / limit).max(1);
-    let unfiltered_total = if total == 0
-        && (!parsed.ratings.is_empty()
-            || !parsed.include_tags.is_empty()
-            || !parsed.exclude_tags.is_empty()
-            || !parsed.meta.is_empty()
-            || !similarities.is_empty())
-    {
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM media")
-            .fetch_one(pool)
-            .await?
-    } else {
-        total
-    };
-    Ok((
-        ListResponse {
-            items,
-            total,
-            unfiltered_total,
-            page,
-            pages,
-        },
-        parsed.canonical,
-    ))
+    sql.push(")) neighbours WHERE neighbours.id = ")
+        .push_bind(id);
+    Ok(sql
+        .build_query_as::<AdjacentMedia>()
+        .fetch_optional(pool)
+        .await?)
 }
 
 pub async fn browse_media(
@@ -470,139 +528,142 @@ fn apply_filters(
     parsed: &ParsedQuery,
     similarities: &[Similarity],
 ) {
-    let apply = |query: &mut QueryBuilder<Postgres>| {
-        for tag in &parsed.include_tags {
-            push_tag_filter(query, tag, false);
-        }
-        for tag in &parsed.exclude_tags {
-            push_tag_filter(query, tag, true);
-        }
-        if !parsed.ratings.is_empty() {
-            query
-                .push(" AND m.rating = ANY(")
-                .push_bind(parsed.ratings.clone())
-                .push("::rating_enum[])");
-        }
-        for term in &parsed.meta {
-            let joined = term.values.join(",");
-            match term.key.as_str() {
-                "rating" => {
-                    let values = term
-                        .values
-                        .iter()
-                        .filter_map(|value| normalize_rating_value(value))
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>();
-                    if !values.is_empty() {
-                        push_enum_list(query, "m.rating", &values, "rating_enum", term.negated);
-                    }
+    apply_filters_to(count, parsed, similarities);
+    apply_filters_to(select, parsed, similarities);
+}
+
+fn apply_filters_to(
+    query: &mut QueryBuilder<Postgres>,
+    parsed: &ParsedQuery,
+    similarities: &[Similarity],
+) {
+    for tag in &parsed.include_tags {
+        push_tag_filter(query, tag, false);
+    }
+    for tag in &parsed.exclude_tags {
+        push_tag_filter(query, tag, true);
+    }
+    if !parsed.ratings.is_empty() {
+        query
+            .push(" AND m.rating = ANY(")
+            .push_bind(parsed.ratings.clone())
+            .push("::rating_enum[])");
+    }
+    for term in &parsed.meta {
+        let joined = term.values.join(",");
+        match term.key.as_str() {
+            "rating" => {
+                let values = term
+                    .values
+                    .iter()
+                    .filter_map(|value| normalize_rating_value(value))
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>();
+                if !values.is_empty() {
+                    push_enum_list(query, "m.rating", &values, "rating_enum", term.negated);
                 }
-                "type" | "filetype" => push_filetype_term(query, &joined, term.negated),
-                "id" => push_bound_group(
-                    query,
-                    "m.id",
-                    &parse_bounds(&joined, int_value),
-                    "bigint",
-                    term.negated,
-                ),
-                "width" => push_bound_group(
-                    query,
-                    "m.width",
-                    &parse_bounds(&joined, int_value),
-                    "integer",
-                    term.negated,
-                ),
-                "height" => push_bound_group(
-                    query,
-                    "m.height",
-                    &parse_bounds(&joined, int_value),
-                    "integer",
-                    term.negated,
-                ),
-                "duration" => push_bound_group(
-                    query,
-                    "m.duration",
-                    &parse_bounds(&joined, float_value),
-                    "double precision",
-                    term.negated,
-                ),
-                "filesize" => push_bound_group(
-                    query,
-                    "m.file_size",
-                    &filesize_bounds(&joined),
-                    "bigint",
-                    term.negated,
-                ),
-                "date" => push_bound_group(
-                    query,
-                    "DATE(m.uploaded_at)",
-                    &parse_bounds(&joined, date_value),
-                    "date",
-                    term.negated,
-                ),
-                "custom_date" => push_bound_group(
-                    query,
-                    "DATE(m.custom_date)",
-                    &parse_bounds(&joined, date_value),
-                    "date",
-                    term.negated,
-                ),
-                "age" => push_bound_group(
-                    query,
-                    "m.uploaded_at",
-                    &age_bounds(&joined),
-                    "timestamptz",
-                    term.negated,
-                ),
-                "custom_age" => push_bound_group(
-                    query,
-                    "m.custom_date",
-                    &age_bounds(&joined),
-                    "timestamptz",
-                    term.negated,
-                ),
-                "source" => push_source_term(query, &term.values, term.negated),
-                "md5" | "hash" => push_hash_term(query, &term.values, term.negated),
-                "filename" | "name" => push_filename_term(query, &term.values, term.negated),
-                "album" | "pool" => push_album_term(query, &term.values, term.negated, false),
-                "album_tree" | "pool_tree" => {
-                    push_album_term(query, &term.values, term.negated, true)
-                }
-                "parent" => push_parent_term(query, &term.values, term.negated),
-                "child" => push_child_term(query, &term.values, term.negated),
-                "tagcount" | "gentags" | "arttags" | "chartags" | "copytags" | "metatags" => {
-                    push_tagcount_term(query, &term.key, &joined, term.negated)
-                }
-                "similar_to" | "similar_to_strict" => {}
-                _ => {}
             }
-        }
-        // Legacy callers may construct `parent` directly without filling `meta`.
-        if parsed.parent.is_some() && !parsed.meta.iter().any(|term| term.key == "parent") {
-            match parsed.parent {
-                Some(ParentFilter::None) => {
-                    query.push(" AND m.parent_id IS NULL");
-                }
-                Some(ParentFilter::Any) => {
-                    query.push(" AND m.parent_id IS NOT NULL");
-                }
-                Some(ParentFilter::Id(parent_id)) => {
-                    query
-                        .push(" AND (m.parent_id = ")
-                        .push_bind(parent_id)
-                        .push("::bigint OR m.id = ")
-                        .push_bind(parent_id)
-                        .push("::bigint)");
-                }
-                None => {}
+            "type" | "filetype" => push_filetype_term(query, &joined, term.negated),
+            "id" => push_bound_group(
+                query,
+                "m.id",
+                &parse_bounds(&joined, int_value),
+                "bigint",
+                term.negated,
+            ),
+            "width" => push_bound_group(
+                query,
+                "m.width",
+                &parse_bounds(&joined, int_value),
+                "integer",
+                term.negated,
+            ),
+            "height" => push_bound_group(
+                query,
+                "m.height",
+                &parse_bounds(&joined, int_value),
+                "integer",
+                term.negated,
+            ),
+            "duration" => push_bound_group(
+                query,
+                "m.duration",
+                &parse_bounds(&joined, float_value),
+                "double precision",
+                term.negated,
+            ),
+            "filesize" => push_bound_group(
+                query,
+                "m.file_size",
+                &filesize_bounds(&joined),
+                "bigint",
+                term.negated,
+            ),
+            "date" => push_bound_group(
+                query,
+                "DATE(m.uploaded_at)",
+                &parse_bounds(&joined, date_value),
+                "date",
+                term.negated,
+            ),
+            "custom_date" => push_bound_group(
+                query,
+                "DATE(m.custom_date)",
+                &parse_bounds(&joined, date_value),
+                "date",
+                term.negated,
+            ),
+            "age" => push_bound_group(
+                query,
+                "m.uploaded_at",
+                &age_bounds(&joined),
+                "timestamptz",
+                term.negated,
+            ),
+            "custom_age" => push_bound_group(
+                query,
+                "m.custom_date",
+                &age_bounds(&joined),
+                "timestamptz",
+                term.negated,
+            ),
+            "source" => push_source_term(query, &term.values, term.negated),
+            "md5" | "hash" => push_hash_term(query, &term.values, term.negated),
+            "filename" | "name" => push_filename_term(query, &term.values, term.negated),
+            "album" | "pool" => push_album_term(query, &term.values, term.negated, false),
+            "album_tree" | "pool_tree" => push_album_term(query, &term.values, term.negated, true),
+            "parent" => push_parent_term(query, &term.values, term.negated),
+            "child" => push_child_term(query, &term.values, term.negated),
+            "tagcount" | "gentags" | "arttags" | "chartags" | "copytags" | "metatags" => {
+                push_tagcount_term(query, &term.key, &joined, term.negated)
             }
+            "similar_to" | "similar_to_strict" => {}
+            _ => {}
         }
-        for similarity in similarities {
-            push_similarity_filter(query, similarity);
+    }
+    // Legacy callers may construct `parent` directly without filling `meta`.
+    if parsed.parent.is_some() && !parsed.meta.iter().any(|term| term.key == "parent") {
+        match parsed.parent {
+            Some(ParentFilter::None) => {
+                query.push(" AND m.parent_id IS NULL");
+            }
+            Some(ParentFilter::Any) => {
+                query.push(" AND m.parent_id IS NOT NULL");
+            }
+            Some(ParentFilter::Id(parent_id)) => {
+                query
+                    .push(" AND (m.parent_id = ")
+                    .push_bind(parent_id)
+                    .push("::bigint OR m.id = ")
+                    .push_bind(parent_id)
+                    .push("::bigint)");
+            }
+            None => {}
         }
-    };
-    apply(count);
-    apply(select);
+    }
+    for similarity in similarities {
+        push_similarity_filter(query, similarity);
+    }
 }
 
 fn push_tag_filter(query: &mut QueryBuilder<Postgres>, tag: &str, exclude: bool) {
@@ -1458,8 +1519,19 @@ fn push_order(
     parsed: &ParsedQuery,
     similarity_hexes: &[String],
 ) {
-    let is_random = matches!(base_sort, "random" | "rank" | "shuffle");
     query.push(" ORDER BY ");
+    push_order_expr(query, base_sort, ascending, seed, parsed, similarity_hexes);
+}
+
+fn push_order_expr(
+    query: &mut QueryBuilder<Postgres>,
+    base_sort: &str,
+    ascending: bool,
+    seed: &str,
+    parsed: &ParsedQuery,
+    similarity_hexes: &[String],
+) {
+    let is_random = matches!(base_sort, "random" | "rank" | "shuffle");
     match base_sort {
         "id" => {
             query.push("m.id");

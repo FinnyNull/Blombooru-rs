@@ -622,21 +622,48 @@
     return () => btn.remove();
   };
   MOUNTS['prefetch'] = function () {
-    const added = [];
-    const off = addDecorator(() => {
-      ['#nav-next-btn', '#nav-prev-btn'].forEach((sel) => {
-        const link = document.querySelector(sel);
-        const match = ((link && link.getAttribute('href')) || '').match(/\/media\/(\d+)/);
-        if (!match) return;
-        const id = match[1];
-        if (added.indexOf(id) >= 0) return;
-        added.push(id);
-        const pre = document.createElement('link');
-        pre.rel = 'prefetch'; pre.as = 'fetch'; pre.href = '/api/media/' + id + '/file';
-        document.head.appendChild(pre);
+    const prefetched = new Set();
+    const created = new Set();
+    const bound = [];
+    // Read the href at event time: media-navigation.js fills it in later.
+    const onIntent = (e) => {
+      const button = e.currentTarget;
+      const href = (button && button.getAttribute('href')) || '';
+      const match = href.match(/\/(?:album\/[^/]+\/)?media\/(\d+)/);
+      if (!match) return;
+      const id = match[1];
+      if (prefetched.has(id)) return;
+      prefetched.add(id);
+      const pre = document.createElement('link');
+      pre.rel = 'prefetch'; pre.as = 'fetch'; pre.href = '/api/media/' + id + '/file';
+      pre.dataset.bbtpPrefetch = '1';
+      document.head.appendChild(pre);
+      created.add(pre);
+    };
+    const attach = () => {
+      ['#nav-prev-btn', '#nav-next-btn'].forEach((sel) => {
+        const button = document.querySelector(sel);
+        if (!button || button.dataset.bbtpPrefetchBound) return;
+        button.dataset.bbtpPrefetchBound = '1';
+        button.addEventListener('pointerenter', onIntent);
+        button.addEventListener('focus', onIntent);
+        bound.push([button, onIntent]);
       });
-    });
-    return () => { off(); added.length = 0; };
+    };
+    attach();
+    const off = addDecorator(attach);
+    return () => {
+      off();
+      bound.forEach(([button, fn]) => {
+        button.removeEventListener('pointerenter', fn);
+        button.removeEventListener('focus', fn);
+        delete button.dataset.bbtpPrefetchBound;
+      });
+      bound.length = 0;
+      created.forEach((pre) => pre.remove());
+      created.clear();
+      prefetched.clear();
+    };
   };
   MOUNTS['collapse-memory'] = function () {
     const sections = [

@@ -275,3 +275,16 @@ pub struct ListResponse<T> {
     pub page: i64,
     pub pages: i64,
 }
+
+/// Neighbours of a media item inside a gallery context (filter + sort).
+/// `None` fields mean the item is the first/last in that context, or that it
+/// is not part of the context at all.
+#[derive(Debug, Clone, Default, FromRow, Serialize)]
+pub struct AdjacentMedia {
+    pub prev_id: Option<i64>,
+    pub prev_hash: Option<String>,
+    pub prev_rating: Option<String>,
+    pub next_id: Option<i64>,
+    pub next_hash: Option<String>,
+    pub next_rating: Option<String>,
+}
