@@ -270,7 +270,19 @@ fn scan_sync(
 ) -> AppResult<Vec<DemoItem>> {
     let mut items = Vec::new();
     for entry in WalkDir::new(original_root).follow_links(false) {
-        let entry = entry.map_err(|error| AppError::Io(error.into()))?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                eprintln!(
+                    "warning: skipping unreadable media path {} ({error}); continuing scan",
+                    error
+                        .path()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| original_root.display().to_string())
+                );
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -558,6 +570,19 @@ fn appended_extension(path: &Path, extension: &str) -> PathBuf {
 mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
+
+    #[test]
+    fn scan_sync_tolerates_missing_root() {
+        let root =
+            std::env::temp_dir().join(format!("blombooru-demo-missing-{}", uuid::Uuid::new_v4()));
+        let items = scan_sync(
+            &root.join("original"),
+            &root,
+            &crate::demo_tags::TagMap::new(),
+        )
+        .unwrap();
+        assert!(items.is_empty());
+    }
 
     #[test]
     fn scans_original_recursively_and_ignores_output_directories() {
