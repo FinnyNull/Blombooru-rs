@@ -3,6 +3,12 @@
 # Slim GPU image: Ubuntu 24.04 plus only the CUDA/cuDNN libraries that ONNX
 # Runtime's CUDA execution provider links against. The host NVIDIA driver is
 # supplied through CDI, so no full CUDA toolkit or cuda-compat package is needed.
+#
+# The ONNX Runtime / cuDNN versions below are pinned for Pascal support:
+# ORT 1.22.0 ships sm_60 cubins, which run on compute-capability 6.x cards
+# (GTX 10-series such as the 1070, CC 6.1), and cuDNN 9.10.2 is the last
+# 9.x line with Pascal kernels. Do not float either to latest without
+# rechecking older-GPU support (verified with cuobjdump --list-elf).
 FROM docker.io/library/ubuntu:24.04 AS runtime
 
 RUN apt-get update \
@@ -15,7 +21,7 @@ RUN apt-get update \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
         cuda-cudart-12-6 cuda-nvrtc-12-6 libcublas-12-6 libcufft-12-6 \
-        libcurand-12-6 libcudnn9-cuda-12 \
+        libcurand-12-6 libcudnn9-cuda-12=9.10.2.21-1 \
     && apt-mark hold libcublas-12-6 libcudnn9-cuda-12 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 appuser \
@@ -24,7 +30,7 @@ RUN apt-get update \
 
 # Official ONNX Runtime GPU native package (includes the CUDA execution provider).
 RUN curl -fsSL \
-        "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.22.1/microsoft.ml.onnxruntime.gpu.linux.1.22.1.nupkg" \
+        "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.22.0/microsoft.ml.onnxruntime.gpu.linux.1.22.0.nupkg" \
         -o /tmp/onnxruntime-gpu.nupkg \
     && unzip -q /tmp/onnxruntime-gpu.nupkg 'runtimes/linux-x64/native/*' -d /tmp/onnxruntime-gpu \
     && cp -a /tmp/onnxruntime-gpu/runtimes/linux-x64/native/. /opt/onnxruntime/lib/ \
