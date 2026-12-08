@@ -534,13 +534,21 @@ pub(crate) fn encode_avif(image: &image::DynamicImage, quality: u8) -> AppResult
     Ok(out)
 }
 
-/// Write a 400 px AVIF thumbnail, preserving alpha and discarding metadata.
-pub(crate) fn write_thumbnail_avif(image: &image::DynamicImage, target: &Path) -> AppResult<()> {
+/// Encode a dynamic image as lossy WebP using the bundled libwebp.
+pub(crate) fn encode_webp(image: &image::DynamicImage, quality: f32) -> AppResult<Vec<u8>> {
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let encoder = webp::Encoder::from_rgba(rgba.as_raw(), width, height);
+    Ok(encoder.encode(quality).to_vec())
+}
+
+/// Write a 400 px WebP thumbnail, preserving alpha and discarding metadata.
+pub(crate) fn write_thumbnail_webp(image: &image::DynamicImage, target: &Path) -> AppResult<()> {
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let thumbnail = image.thumbnail(400, 400);
-    std::fs::write(target, encode_avif(&thumbnail, 60)?)?;
+    std::fs::write(target, encode_webp(&thumbnail, 85.0)?)?;
     Ok(())
 }
 
@@ -606,8 +614,8 @@ fn process_heic(path: &Path, media_root: &Path, hash: &str) -> AppResult<Process
         .map_err(|error| AppError::BadRequest(format!("Invalid HEIC/HEIF/AVIF image: {error}")))?;
     let width = i32::try_from(image.width()).ok();
     let height = i32::try_from(image.height()).ok();
-    let thumb_path = media_root.join("thumbnails").join(format!("{hash}.avif"));
-    write_thumbnail_avif(&image, &thumb_path)?;
+    let thumb_path = media_root.join("thumbnails").join(format!("{hash}.webp"));
+    write_thumbnail_webp(&image, &thumb_path)?;
     let relative = |target: &Path| {
         target
             .strip_prefix(media_root)
@@ -643,8 +651,8 @@ fn process_file(
         .map_err(|error| AppError::BadRequest(format!("Invalid image: {error}")))?;
     let width = i32::try_from(image.width()).ok();
     let height = i32::try_from(image.height()).ok();
-    let thumb_path = media_root.join("thumbnails").join(format!("{hash}.avif"));
-    write_thumbnail_avif(&image, &thumb_path)?;
+    let thumb_path = media_root.join("thumbnails").join(format!("{hash}.webp"));
+    write_thumbnail_webp(&image, &thumb_path)?;
     let relative = thumb_path.strip_prefix(media_root).unwrap_or(&thumb_path);
     Ok(ProcessedFile {
         width,
@@ -656,7 +664,7 @@ fn process_file(
 }
 
 /// Finish an upload using the thumbnail that was already produced while the
-/// file was staged. Encoding a 400 px preview to AVIF is far cheaper than
+/// file was staged. Encoding a 400 px preview to WebP is far cheaper than
 /// decoding a 15+ megapixel original a second time.
 fn process_preview(
     file_type: &str,
@@ -669,14 +677,14 @@ fn process_preview(
     let target = if file_type == "video" {
         directory.join(format!("{hash}.jpg"))
     } else {
-        directory.join(format!("{hash}.avif"))
+        directory.join(format!("{hash}.webp"))
     };
     if file_type == "video" {
         std::fs::copy(&preview.thumbnail, &target)?;
     } else {
         let image = load_image(&preview.thumbnail)
             .map_err(|error| AppError::BadRequest(format!("Invalid preview image: {error}")))?;
-        write_thumbnail_avif(&image, &target)?;
+        write_thumbnail_webp(&image, &target)?;
     }
     let relative = target.strip_prefix(media_root).unwrap_or(&target);
     Ok(ProcessedFile {
@@ -828,10 +836,11 @@ pub fn regenerate_thumbnail(state: &AppState, hash: &str, bytes: &Bytes) -> Opti
     let image = image::load_from_memory(bytes).ok()?;
     let directory = state.inner.config.media_dir.join("thumbnails");
     std::fs::create_dir_all(&directory).ok()?;
-    let target = directory.join(format!("{hash}.avif"));
-    write_thumbnail_avif(&image, &target).ok()?;
-    // Drop the JPEG written by older versions.
+    let target = directory.join(format!("{hash}.webp"));
+    write_thumbnail_webp(&image, &target).ok()?;
+    // Drop thumbnails written by older versions.
     let _ = std::fs::remove_file(directory.join(format!("{hash}.jpg")));
+    let _ = std::fs::remove_file(directory.join(format!("{hash}.avif")));
     Some(
         target
             .strip_prefix(&state.inner.media_root)

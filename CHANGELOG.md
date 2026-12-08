@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Image thumbnails are now lossy WebP (quality 85) instead of AVIF. The
+  server can decode WebP with the `image` crate, and the existing "Regenerate
+  thumbnails" maintenance job converts old AVIF thumbnails.
+
 ## [0.1.31] - 2026-12-07
 
 ### Changed

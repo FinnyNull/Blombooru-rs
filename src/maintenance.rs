@@ -34,7 +34,7 @@ async fn media_rows(state: &AppState) -> AppResult<Vec<MediaRow>> {
 }
 
 fn thumbnail_path(state: &AppState, hash: &str, file_type: &str) -> PathBuf {
-    let extension = if file_type == "video" { "jpg" } else { "avif" };
+    let extension = if file_type == "video" { "jpg" } else { "webp" };
     state
         .inner
         .config
@@ -69,7 +69,7 @@ fn generate_thumbnail(state: &AppState, row: &MediaRow, target: &Path) -> AppRes
         };
         let image =
             load_image(&display_source).map_err(|error| AppError::BadRequest(error.to_string()))?;
-        crate::media::write_thumbnail_avif(&image, target)?;
+        crate::media::write_thumbnail_webp(&image, target)?;
     }
     Ok(())
 }

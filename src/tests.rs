@@ -1075,3 +1075,16 @@ async fn postgres_schema_and_media_round_trip() {
         .expect("media row exists");
     assert_eq!(found.filename, "test.jpg");
 }
+
+#[test]
+fn webp_thumbnail_round_trips() {
+    let image = image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(400, 300, |x, y| {
+        image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8, 255])
+    }));
+    let bytes = crate::media::encode_webp(&image, 85.0).expect("encode webp");
+    assert_eq!(&bytes[0..4], b"RIFF");
+    assert_eq!(&bytes[8..12], b"WEBP");
+    let decoded =
+        image::load_from_memory_with_format(&bytes, image::ImageFormat::WebP).expect("decode webp");
+    assert_eq!((decoded.width(), decoded.height()), (400, 300));
+}
