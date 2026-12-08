@@ -141,6 +141,13 @@ podman compose -f compose.yaml -f compose.gpu.yaml up -d --build
 # docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
 ```
 
+If you previously ran a Compose install whose data volume was created by an
+image running as root, chown it to the app user once — existing volumes do
+not pick up the image's ownership automatically:
+`docker run --rm -v <project>_data:/data alpine chown -R 10001:10001 /data`
+(same for the media volume), or recreate the volumes. Setting `SECRET_KEY`
+in `.env` also avoids the `secret.key` file entirely.
+
 ### Rootless Podman with Quadlet
 
 ```bash
