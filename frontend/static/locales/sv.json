@@ -194,7 +194,7 @@
                 },
                 "preview_cache": {
                     "title": "Cache för förhandsvisningar",
-                    "hint": "Skapar WebP-förhandsvisningar som mediefilen använder så att bilder öppnas snabbare. Befintliga förhandsvisningar hoppas över. Att bearbeta ett stort bibliotek kan ta tid och använda extra diskutrymme.",
+                    "hint": "Skapar förhandsvisningar som mediefilen använder så att bilder öppnas snabbare. Befintliga förhandsvisningar hoppas över. Att bearbeta ett stort bibliotek kan ta tid och använda extra diskutrymme.",
                     "button": "Lägg till förhandsvisningscache",
                     "building": "Skapar förhandsvisningscache...",
                     "done": "Klart! Skapade: {generated}, överhoppade: {skipped}, misslyckade: {failed}."

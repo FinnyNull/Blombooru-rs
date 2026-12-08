@@ -194,7 +194,7 @@
                 },
                 "preview_cache": {
                     "title": "Preview Cache",
-                    "hint": "Generates the WebP previews used by the media page so images open faster. Existing previews are skipped. Processing a large library can take a while and use extra disk space.",
+                    "hint": "Generates the previews used by the media page so images open faster. Existing previews are skipped. Processing a large library can take a while and use extra disk space.",
                     "button": "Add Preview Cache",
                     "building": "Building preview cache...",
                     "done": "Done! Generated: {generated}, skipped: {skipped}, failed: {failed}."
