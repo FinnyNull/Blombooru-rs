@@ -194,7 +194,7 @@
                 },
                 "preview_cache": {
                     "title": "Cache för förhandsvisningar",
-                    "hint": "Skapar 1600 px WebP-förhandsvisningar som mediefilen använder så att bilder öppnas direkt. Befintliga förhandsvisningar hoppas över. För 3 700 bilder tillkommer cirka 0,5 GB och det tar ungefär 10–20 minuter.",
+                    "hint": "Skapar WebP-förhandsvisningar som mediefilen använder så att bilder öppnas snabbare. Befintliga förhandsvisningar hoppas över. Att bearbeta ett stort bibliotek kan ta tid och använda extra diskutrymme.",
                     "button": "Lägg till förhandsvisningscache",
                     "building": "Skapar förhandsvisningscache...",
                     "done": "Klart! Skapade: {generated}, överhoppade: {skipped}, misslyckade: {failed}."
