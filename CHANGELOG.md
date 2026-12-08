@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- JWT signing and verification no longer panic with `jsonwebtoken` 12; the
+  `rust_crypto` provider is now enabled. Login and session cookies on
+  `main`/0.1.31 were affected.
+
 ## [0.1.31] - 2026-12-07
 
 ### Changed

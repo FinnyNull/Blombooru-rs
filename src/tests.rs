@@ -1075,3 +1075,37 @@ async fn postgres_schema_and_media_round_trip() {
         .expect("media row exists");
     assert_eq!(found.filename, "test.jpg");
 }
+
+/// jsonwebtoken 12 requires a process-level crypto provider. Without the
+/// `rust_crypto` feature this panics at the first encode/decode, which breaks
+/// login and session cookies even though every other test passes.
+#[test]
+fn jwt_sign_and_verify_round_trip() {
+    use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Claims {
+        sub: String,
+        exp: i64,
+    }
+
+    let key = b"01234567890123456789012345678901";
+    let claims = Claims {
+        sub: "admin".to_owned(),
+        exp: 4_102_444_800,
+    };
+    let token = encode(
+        &Header::new(Algorithm::HS256),
+        &claims,
+        &EncodingKey::from_secret(key).expect("encoding key"),
+    )
+    .expect("encode token");
+    let data = decode::<Claims>(
+        &token,
+        &DecodingKey::from_secret(key).expect("decoding key"),
+        &Validation::new(Algorithm::HS256),
+    )
+    .expect("decode token");
+    assert_eq!(data.claims.sub, "admin");
+}
+
