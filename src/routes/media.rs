@@ -90,7 +90,7 @@ pub(crate) async fn render_image_response(
     // exhaust the blocking pool or spike memory.
     static RENDER_GATE: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
     let _permit = RENDER_GATE
-        .get_or_init(|| tokio::sync::Semaphore::new(4))
+        .get_or_init(|| tokio::sync::Semaphore::new(8))
         .acquire()
         .await
         .map_err(|_| AppError::Internal("image renderer is shutting down".into()))?;

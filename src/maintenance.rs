@@ -286,7 +286,7 @@ pub async fn preview_cache(state: &AppState, handle: Option<&JobHandle>) -> AppR
                 }
             }
         })
-        .buffer_unordered(4)
+        .buffer_unordered(8)
         .for_each(|_| async {})
         .await;
 
