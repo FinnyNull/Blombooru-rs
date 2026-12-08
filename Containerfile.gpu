@@ -1,5 +1,15 @@
 # syntax=docker/dockerfile:1
 
+# Self-contained build: compile the Rust binary from source so this image
+# builds from a clean clone on any machine, with no staged prebuilt binary.
+FROM docker.io/library/rust:1-bookworm AS builder
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+COPY migrations ./migrations
+COPY frontend ./frontend
+RUN cargo build --release --locked --bin blombooru-rs
+
 # Slim GPU image: Ubuntu 24.04 plus only the CUDA/cuDNN libraries that ONNX
 # Runtime's CUDA execution provider links against. The host NVIDIA driver is
 # supplied through CDI, so no full CUDA toolkit or cuda-compat package is needed.
@@ -41,7 +51,7 @@ RUN curl -fsSL \
     && rm -f /opt/onnxruntime/lib/libonnxruntime_providers_tensorrt.so
 
 WORKDIR /app
-COPY blombooru-rs /app/blombooru-rs
+COPY --from=builder /app/target/release/blombooru-rs /app/blombooru-rs
 COPY frontend /app/frontend
 COPY LICENSE ACKNOWLEDGEMENTS.md /app/
 COPY migrations /app/migrations

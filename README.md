@@ -131,6 +131,16 @@ podman compose up -d --build
 Open <http://localhost:8080>. On first visit, paste the onboarding token printed
 in the logs or stored in `data/setup_token`.
 
+For CUDA AI tagging — including older Pascal cards such as the GTX 1070 —
+layer the GPU override, which builds the self-contained CUDA image and
+passes the host GPU through:
+
+```bash
+podman compose -f compose.yaml -f compose.gpu.yaml up -d --build
+# Docker Compose (Linux, or Windows with WSL2) uses the same two files:
+# docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+```
+
 ### Rootless Podman with Quadlet
 
 ```bash

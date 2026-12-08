@@ -1,0 +1,21 @@
+# GPU override for the Compose deployment. Layer it over compose.yaml:
+#
+#   docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+#   podman compose -f compose.yaml -f compose.gpu.yaml up -d --build
+#
+# Builds the self-contained CUDA image (pinned ONNX Runtime 1.22.0 +
+# cuDNN 9.10.2, which still support Pascal/GTX 10-series) and passes the
+# host GPU into the web container. Docker hosts (Linux, Windows/WSL2)
+# use the device reservation below; Podman hosts with CDI configured
+# expose the GPU the same way via nvidia-container-toolkit/CDI.
+services:
+  web:
+    build:
+      dockerfile: Containerfile.gpu
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
