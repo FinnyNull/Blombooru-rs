@@ -448,25 +448,57 @@ class MediaViewer extends MediaViewerBase {
             container.innerHTML = '';
             container.appendChild(video);
         } else {
+            const fullSrc = `/api/media/${media.id}/file${media.hash ? '?v=' + media.hash : ''}`;
+            const thumbSrc = `/api/media/${media.id}/thumbnail${media.hash ? '?v=' + media.hash : ''}`;
             const img = document.createElement('img');
-            img.src = `/api/media/${media.id}/file${media.hash ? '?v=' + media.hash : ''}`;
+            img.src = thumbSrc;
             img.alt = media.filename;
             img.id = 'main-media-image';
             img.style.cursor = 'pointer';
+            img.style.filter = 'blur(12px)';
+            img.style.transform = 'scale(1.01)';
+            img.style.transition = 'filter 180ms ease, transform 180ms ease';
+
+            let showingFull = false;
+            const clearPlaceholder = () => {
+                img.style.filter = 'none';
+                img.style.transform = 'none';
+            };
+            const markFull = () => {
+                clearPlaceholder();
+                img.dataset.fullLoaded = 'true';
+                img.dispatchEvent(new Event('full-loaded'));
+            };
+            const openFull = () => {
+                this.fullscreenViewer.open(fullSrc, false);
+            };
 
             img.onerror = () => {
+                if (img.src.includes('no-thumbnail.png')) {
+                    markFull();
+                    return;
+                }
+                showingFull = true;
+                img.onclick = null;
                 img.src = '/static/images/no-thumbnail.png';
                 img.alt = window.i18n.t('common.media_not_found');
                 img.style.cursor = 'default';
-                img.onclick = null;
+                markFull();
             };
 
             img.onload = () => {
-                if (!img.src.includes('no-thumbnail.png')) {
-                    img.addEventListener('click', () => {
-                        this.fullscreenViewer.open(`/api/media/${media.id}/file${media.hash ? '?v=' + media.hash : ''}`, false);
-                    });
+                if (showingFull) {
+                    markFull();
+                    return;
                 }
+                img.onclick = openFull;
+                const full = new Image();
+                full.onload = () => {
+                    showingFull = true;
+                    img.src = fullSrc;
+                };
+                full.onerror = markFull;
+                full.src = fullSrc;
             };
 
             container.innerHTML = '';

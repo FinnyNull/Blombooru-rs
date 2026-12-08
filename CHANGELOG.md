@@ -18,6 +18,8 @@ All notable changes to this project are documented here. The format follows
   download now produces a maximum-quality JPEG (q100) instead of AVIF.
 - JPEG XL originals are now displayed as WebP (q90) instead of JPEG,
   and size-only thumbnail requests default to WebP.
+- The media viewer paints the cached 400 px WebP thumbnail immediately and
+  waits for the current image before prefetching the next/previous ones.
 
 ### Fixed
 

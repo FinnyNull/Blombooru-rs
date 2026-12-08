@@ -620,7 +620,9 @@
   };
   MOUNTS['prefetch'] = function () {
     const added = [];
-    const off = addDecorator(() => {
+    let timer = null;
+    let listening = false;
+    const prefetch = () => {
       ['#nav-next-btn', '#nav-prev-btn'].forEach((sel) => {
         const link = document.querySelector(sel);
         const match = ((link && link.getAttribute('href')) || '').match(/\/media\/(\d+)/);
@@ -632,8 +634,31 @@
         pre.rel = 'prefetch'; pre.as = 'fetch'; pre.href = '/api/media/' + id + '/file';
         document.head.appendChild(pre);
       });
+    };
+    const schedule = () => {
+      if (timer) return;
+      const run = () => { timer = null; prefetch(); };
+      if (window.requestIdleCallback) timer = window.requestIdleCallback(run, { timeout: 2500 });
+      else timer = setTimeout(run, 1200);
+    };
+    const off = addDecorator(() => {
+      const main = document.getElementById('main-media-image');
+      if (!main) return;
+      if (main.dataset.fullLoaded === 'true') { schedule(); return; }
+      if (listening) return;
+      listening = true;
+      main.addEventListener('full-loaded', () => { listening = false; schedule(); }, { once: true });
     });
-    return () => { off(); added.length = 0; };
+    return () => {
+      off();
+      added.length = 0;
+      listening = false;
+      if (timer) {
+        if (window.cancelIdleCallback) window.cancelIdleCallback(timer);
+        else clearTimeout(timer);
+        timer = null;
+      }
+    };
   };
   MOUNTS['collapse-memory'] = function () {
     const sections = [
