@@ -3,10 +3,14 @@ use crate::job_registry::JobHandle;
 use crate::media::{
     delete_media_files, generate_video_thumbnail, load_image, normalize_rating, resolve_media_path,
 };
+use crate::routes::media::{render_image_response, ImageQuery};
 use crate::state::AppState;
+use futures_util::stream::{self, StreamExt};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Arc;
 
 #[derive(Debug)]
 struct MediaRow {
@@ -17,19 +21,50 @@ struct MediaRow {
     file_type: String,
     thumbnail_path: Option<String>,
     transcoded_path: Option<String>,
+    mime_type: String,
 }
 
 async fn media_rows(state: &AppState) -> AppResult<Vec<MediaRow>> {
     let pool = state.inner.pool.as_ref().ok_or(AppError::NotFound)?;
-    Ok(sqlx::query_as::<_, (i64, String, String, String, String, Option<String>, Option<String>)>(
-        "SELECT id, filename, path, hash, file_type::text, thumbnail_path, transcoded_path FROM media ORDER BY id",
+    Ok(sqlx::query_as::<
+        _,
+        (
+            i64,
+            String,
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+        ),
+    >(
+        "SELECT id, filename, path, hash, file_type::text, thumbnail_path, transcoded_path, mime_type FROM media ORDER BY id",
     )
     .fetch_all(pool)
     .await?
     .into_iter()
-    .map(|(id, filename, path, hash, file_type, thumbnail_path, transcoded_path)| MediaRow {
-        id, filename, path, hash, file_type, thumbnail_path, transcoded_path,
-    })
+    .map(
+        |(
+            id,
+            filename,
+            path,
+            hash,
+            file_type,
+            thumbnail_path,
+            transcoded_path,
+            mime_type,
+        )| MediaRow {
+            id,
+            filename,
+            path,
+            hash,
+            file_type,
+            thumbnail_path,
+            transcoded_path,
+            mime_type,
+        },
+    )
     .collect())
 }
 
@@ -152,6 +187,114 @@ pub async fn thumbnails(
         "failed": failed,
         "orphans_deleted": orphans_deleted,
         "deleted": orphans_deleted
+    }))
+}
+
+fn preview_cache_path(state: &AppState, hash: &str) -> PathBuf {
+    state
+        .inner
+        .config
+        .media_dir
+        .join("cache")
+        .join(format!("{hash}-orig-1600-q85.webp"))
+}
+
+/// Resolve the same source the thumbnail endpoint uses for a 1600 px variant:
+/// the transcoded copy for formats browsers cannot decode, the original
+/// otherwise.
+fn preview_source(state: &AppState, row: &MediaRow) -> AppResult<PathBuf> {
+    let relative = if matches!(
+        row.mime_type.as_str(),
+        "image/avif" | "image/heic" | "image/heif"
+    ) {
+        row.transcoded_path.as_deref().unwrap_or(&row.path)
+    } else {
+        &row.path
+    };
+    resolve_media_path(state, relative)
+}
+
+/// Pre-render the 1600 px WebP preview used by the media page. Existing cache
+/// files are skipped, so the job is resumable and safe to re-run.
+pub async fn preview_cache(state: &AppState, handle: Option<&JobHandle>) -> AppResult<Value> {
+    let rows = media_rows(state).await?;
+    let images = rows
+        .into_iter()
+        .filter(|row| row.file_type == "image")
+        .collect::<Vec<_>>();
+    let total = images.len() as i64;
+    let generated = Arc::new(AtomicI64::new(0));
+    let skipped = Arc::new(AtomicI64::new(0));
+    let failed = Arc::new(AtomicI64::new(0));
+    let completed = Arc::new(AtomicI64::new(0));
+    let job = handle.cloned();
+
+    stream::iter(images)
+        .map(|row| {
+            let state = state.clone();
+            let job = job.clone();
+            let generated = Arc::clone(&generated);
+            let skipped = Arc::clone(&skipped);
+            let failed = Arc::clone(&failed);
+            let completed = Arc::clone(&completed);
+            async move {
+                let cache_path = preview_cache_path(&state, &row.hash);
+                if cache_path.exists() {
+                    skipped.fetch_add(1, Ordering::Relaxed);
+                } else if let Ok(source) = preview_source(&state, &row) {
+                    let query = ImageQuery {
+                        size: Some(1600),
+                        format: Some("webp".into()),
+                        q: Some(85),
+                    };
+                    match render_image_response(
+                        &state,
+                        source,
+                        Some(row.mime_type.clone()),
+                        query,
+                        Some(format!("{}-orig", row.hash)),
+                    )
+                    .await
+                    {
+                        Ok(_) => {
+                            generated.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Err(error) => {
+                            failed.fetch_add(1, Ordering::Relaxed);
+                            tracing::warn!(
+                                media_id = row.id,
+                                error = %error,
+                                "preview cache failed"
+                            );
+                        }
+                    }
+                } else {
+                    failed.fetch_add(1, Ordering::Relaxed);
+                }
+                let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(job) = &job {
+                    job.progress(
+                        done,
+                        total,
+                        Some(&row.filename),
+                        json!({
+                            "generated": generated.load(Ordering::Relaxed),
+                            "skipped": skipped.load(Ordering::Relaxed),
+                            "failed": failed.load(Ordering::Relaxed),
+                        }),
+                    );
+                }
+            }
+        })
+        .buffer_unordered(4)
+        .for_each(|_| async {})
+        .await;
+
+    Ok(json!({
+        "total": total,
+        "generated": generated.load(Ordering::Relaxed),
+        "skipped": skipped.load(Ordering::Relaxed),
+        "failed": failed.load(Ordering::Relaxed),
     }))
 }
 

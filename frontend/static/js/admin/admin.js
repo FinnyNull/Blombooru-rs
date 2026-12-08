@@ -131,6 +131,11 @@ class AdminPanel {
             regenerateAllBtn.addEventListener('click', () => this.content.regenerateAllThumbnails());
         }
 
+        const buildPreviewCacheBtn = document.getElementById('build-preview-cache-btn');
+        if (buildPreviewCacheBtn) {
+            buildPreviewCacheBtn.addEventListener('click', () => this.content.buildPreviewCache());
+        }
+
         // Re-link media button
         const relinkMediaBtn = document.getElementById('relink-media-btn');
         if (relinkMediaBtn) {

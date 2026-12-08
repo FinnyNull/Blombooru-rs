@@ -23,6 +23,11 @@ All notable changes to this project are documented here. The format follows
   fullscreen/download. Prefetch targets the 1600 px variant and waits for the
   current image.
 
+### Added
+
+- "Add Preview Cache" maintenance action, which pre-renders the 1600 px WebP
+  previews used by the media page. Existing previews are skipped.
+
 ### Fixed
 
 - JWT signing and verification no longer panic with `jsonwebtoken` 12; the

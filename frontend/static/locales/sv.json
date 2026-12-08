@@ -192,6 +192,13 @@
                     "done_all": "Klart! Gamla miniatyrbilder raderade: {deleted}. Skapade: {generated}. Misslyckade: {failed}.",
                     "confirm_regenerate_all": "Det här kommer att radera ALLA befintliga miniatyrbilder och återskapa dem från grunden. Detta kan ta en stund för stora bibliotek. Fortsätt?"
                 },
+                "preview_cache": {
+                    "title": "Cache för förhandsvisningar",
+                    "hint": "Skapar 1600 px WebP-förhandsvisningar som mediefilen använder så att bilder öppnas direkt. Befintliga förhandsvisningar hoppas över. För 3 700 bilder tillkommer cirka 0,5 GB och det tar ungefär 10–20 minuter.",
+                    "button": "Lägg till förhandsvisningscache",
+                    "building": "Skapar förhandsvisningscache...",
+                    "done": "Klart! Skapade: {generated}, överhoppade: {skipped}, misslyckade: {failed}."
+                },
                 "relink": {
                     "title": "Återskapa Media-länkar",
                     "hint": "Skanna mediebiblioteket och återskapa kopplingar till mediafiler som flyttats eller bytt namn.",

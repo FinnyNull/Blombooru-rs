@@ -139,6 +139,19 @@
             </div>
 
             <div class="pt-4 border-t">
+                <h4 class="text-xs font-bold mb-1">{{ t('admin.media_management.maintenance.preview_cache.title') }}</h4>
+                <p class="text-xs text-secondary mb-3">
+                    {{ t('admin.media_management.maintenance.preview_cache.hint') }}
+                </p>
+                <button id="build-preview-cache-btn" class="btn-primary cursor-pointer">
+                    {{ t('admin.media_management.maintenance.preview_cache.button') }}
+                </button>
+                <div id="preview-cache-status" style="display: none;" class="text-xs mt-3">
+                    <div id="preview-cache-result"></div>
+                </div>
+            </div>
+
+            <div class="pt-4 border-t">
                 <h4 class="text-xs font-bold mb-1">{{ t('admin.media_management.maintenance.relink.title') }}</h4>
                 <p class="text-xs text-secondary mb-3">
                     {{ t('admin.media_management.maintenance.relink.hint') }}

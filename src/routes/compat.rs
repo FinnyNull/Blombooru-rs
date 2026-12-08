@@ -735,7 +735,7 @@ async fn handle(
             "/admin/generate-missing-thumbnails" => Some(spawn_job(
                 state,
                 "generate_missing_thumbnails",
-                &["regenerate_all_thumbnails"],
+                &["regenerate_all_thumbnails", "preview_cache"],
                 |handle, state| async move {
                     crate::maintenance::thumbnails(&state, false, Some(&handle)).await
                 },
@@ -743,9 +743,17 @@ async fn handle(
             "/admin/regenerate-all-thumbnails" => Some(spawn_job(
                 state,
                 "regenerate_all_thumbnails",
-                &["generate_missing_thumbnails"],
+                &["generate_missing_thumbnails", "preview_cache"],
                 |handle, state| async move {
                     crate::maintenance::thumbnails(&state, true, Some(&handle)).await
+                },
+            )),
+            "/admin/build-preview-cache" => Some(spawn_job(
+                state,
+                "preview_cache",
+                &["regenerate_all_thumbnails", "generate_missing_thumbnails"],
+                |handle, state| async move {
+                    crate::maintenance::preview_cache(&state, Some(&handle)).await
                 },
             )),
             "/admin/relink-media" => Some(spawn_job(
@@ -789,6 +797,7 @@ async fn handle(
                     "result": match job {
                         "generate_missing_thumbnails" => json!({ "orphans_deleted": 0, "generated": 0, "skipped": 0, "failed": 0 }),
                         "regenerate_all_thumbnails" => json!({ "deleted": 0, "generated": 0, "failed": 0 }),
+                        "preview_cache" => json!({ "generated": 0, "skipped": 0, "failed": 0 }),
                         "relink_media" => json!({ "relinked": 0, "unresolved": 0 }),
                         "remove_missing_media" => json!({ "removed": 0, "kept": 0, "failed": 0, "total": 0 }),
                         "prune_albums" => json!({ "count": 0 }),

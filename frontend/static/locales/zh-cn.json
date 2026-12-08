@@ -192,6 +192,13 @@
                     "done_all": "",
                     "confirm_regenerate_all": ""
                 },
+                "preview_cache": {
+                    "title": "预览缓存",
+                    "hint": "为媒体页面生成 1600 像素的 WebP 预览，使图片可以立即打开。已有的预览会被跳过。对于 3,700 张图片，大约会增加 0.5 GB 空间，耗时约 10–20 分钟。",
+                    "button": "添加预览缓存",
+                    "building": "正在生成预览缓存...",
+                    "done": "完成！已生成：{generated}，已跳过：{skipped}，失败：{failed}。"
+                },
                 "relink": {
                     "title": "",
                     "hint": "",

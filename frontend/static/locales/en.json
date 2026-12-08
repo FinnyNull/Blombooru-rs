@@ -192,6 +192,13 @@
                     "done_all": "Done! Old thumbnails deleted: {deleted}. Generated: {generated}. Failed: {failed}.",
                     "confirm_regenerate_all": "This will delete ALL existing thumbnails and regenerate them from scratch. This may take a while for large libraries. Continue?"
                 },
+                "preview_cache": {
+                    "title": "Preview Cache",
+                    "hint": "Generates the 1600 px WebP preview used by the media page so images open instantly. Existing previews are skipped. For 3,700 images this adds about 0.5 GB and takes roughly 10-20 minutes.",
+                    "button": "Add Preview Cache",
+                    "building": "Building preview cache...",
+                    "done": "Done! Generated: {generated}, skipped: {skipped}, failed: {failed}."
+                },
                 "relink": {
                     "title": "Re-link Media Files",
                     "hint": "Scan the media folder and re-link posts to media files that have been moved or renamed.",
