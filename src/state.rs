@@ -141,11 +141,22 @@ impl AppState {
                 })
                 .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
             if !path.exists() {
-                std::fs::write(&path, token.as_bytes())?;
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+                match std::fs::write(&path, token.as_bytes()) {
+                    Ok(()) => {
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            if let Err(error) = std::fs::set_permissions(
+                                &path,
+                                std::fs::Permissions::from_mode(0o600),
+                            ) {
+                                tracing::warn!(%error, "could not chmod setup token file {}", path.display());
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "could not persist setup token to {}; the token logged next is the only copy unless BLOMBOORU_SETUP_TOKEN is set", path.display());
+                    }
                 }
             }
             tracing::warn!(

@@ -23,7 +23,12 @@ pub fn load_settings(data_dir: &Path) -> AppResult<Settings> {
         return Ok(serde_json::from_value(value)?);
     }
     let settings = Settings::default();
-    save_settings(data_dir, &settings)?;
+    if let Err(error) = save_settings(data_dir, &settings) {
+        eprintln!(
+            "warning: could not save default settings to {} ({error}); continuing with in-memory defaults",
+            data_dir.join("settings.json").display()
+        );
+    }
     Ok(settings)
 }
 
@@ -142,7 +147,7 @@ pub struct DemoLibrary {
 impl DemoLibrary {
     pub async fn scan(root: PathBuf, data_dir: PathBuf) -> AppResult<Self> {
         for name in ["original", "cache", "thumbnails", "transcoded"] {
-            std::fs::create_dir_all(root.join(name))?;
+            crate::config::ensure_dir(&root.join(name));
         }
         let original_root = root.join("original");
         let scan_root = original_root.clone();

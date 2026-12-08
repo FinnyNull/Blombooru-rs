@@ -1143,3 +1143,20 @@ fn generate_secret_is_long_enough_and_varies() {
     assert!(a.len() >= 32);
     assert_ne!(a, b);
 }
+
+#[cfg(unix)]
+#[test]
+fn demo_load_settings_tolerates_unwritable_data_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = std::env::temp_dir().join(format!(
+        "bb-demo-settings-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let settings = crate::demo::load_settings(&root).unwrap();
+    assert!(!settings.app_name.is_empty());
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}
