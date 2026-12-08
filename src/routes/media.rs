@@ -865,7 +865,7 @@ pub(crate) async fn prewarm_renditions(state: &AppState, media: &crate::models::
     let key = format!("{}-orig", media.hash);
     let mime = Some(media.mime_type.clone());
     let mut jobs: Vec<(Option<u32>, &str, u8)> = Vec::new();
-    for size in [360u32, 450, 600] {
+    for size in [360u32, 450, 600, 1600] {
         jobs.push((Some(size), "webp", 85));
     }
     if media.mime_type == "image/jxl" {

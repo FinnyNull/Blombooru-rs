@@ -450,6 +450,8 @@ class MediaViewer extends MediaViewerBase {
         } else {
             const fullSrc = `/api/media/${media.id}/file${media.hash ? '?v=' + media.hash : ''}`;
             const thumbSrc = `/api/media/${media.id}/thumbnail${media.hash ? '?v=' + media.hash : ''}`;
+            const displaySize = window.BLOMBOORU_DISPLAY_SIZE || 1600;
+            const displaySrc = `/api/media/${media.id}/thumbnail?size=${displaySize}&format=webp${media.hash ? '&v=' + media.hash : ''}`;
             const img = document.createElement('img');
             img.src = thumbSrc;
             img.alt = media.filename;
@@ -492,13 +494,13 @@ class MediaViewer extends MediaViewerBase {
                     return;
                 }
                 img.onclick = openFull;
-                const full = new Image();
-                full.onload = () => {
+                const display = new Image();
+                display.onload = () => {
                     showingFull = true;
-                    img.src = fullSrc;
+                    img.src = displaySrc;
                 };
-                full.onerror = markFull;
-                full.src = fullSrc;
+                display.onerror = markFull;
+                display.src = displaySrc;
             };
 
             container.innerHTML = '';

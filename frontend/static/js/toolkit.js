@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const TAG = '[Blombooru Toolkit]';
+  window.BLOMBOORU_DISPLAY_SIZE = window.BLOMBOORU_DISPLAY_SIZE || 1600;
   const PREFIX = 'bbtp.';
   const get = (key, fallback) => {
     try {
@@ -631,7 +632,9 @@
         if (added.indexOf(id) >= 0) return;
         added.push(id);
         const pre = document.createElement('link');
-        pre.rel = 'prefetch'; pre.as = 'fetch'; pre.href = '/api/media/' + id + '/file';
+        pre.rel = 'prefetch'; pre.as = 'fetch';
+        pre.href = '/api/media/' + id + '/thumbnail?size=' +
+          (window.BLOMBOORU_DISPLAY_SIZE || 1600) + '&format=webp';
         document.head.appendChild(pre);
       });
     };
