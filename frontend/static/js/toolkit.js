@@ -22,7 +22,7 @@
     { id: 'child-badge', label: 'Child count badge', group: 'Gallery', on: true },
     { id: 'download-zip', label: 'Download selected as ZIP', group: 'Gallery', on: true },
     { id: 'booru-meta-only', label: 'Booru import: metadata only', group: 'Upload', on: true },
-    { id: 'save-as', label: 'Download AVIF', group: 'Media', on: true },
+    { id: 'save-as', label: 'Download JPG', group: 'Media', on: true },
     { id: 'prefetch', label: 'Prefetch next / previous', group: 'Media', on: true },
     { id: 'collapse-memory', label: 'Remember collapsed sections', group: 'Media', on: true },
     { id: 'sticky-sidebar', label: 'Sticky info sidebar', group: 'Media', on: true },
@@ -607,17 +607,14 @@
   MOUNTS['save-as'] = function () {
     const id = mediaId();
     if (!id || !isMedia()) return () => {};
-    const format = get('s.save-as.format', 'avif');
-    const quality = Number(get('s.save-as.quality', 85)) || 85;
     const download = document.getElementById('download-btn');
     if (!download || !download.parentElement) return () => {};
     const btn = document.createElement('a');
     btn.id = 'bbtp-save';
     btn.className = download.className;
-    btn.href = '/api/media/' + id + '/convert?format=' + format + '&q=' + quality;
-    const extension = format === 'png' ? 'png' : (format === 'avif' ? 'avif' : 'jpg');
-    btn.download = 'media-' + id + '.' + extension;
-    btn.textContent = ' Download ' + format.toUpperCase();
+    btn.href = '/api/media/' + id + '/convert?format=jpeg&q=100';
+    btn.download = 'media-' + id + '.jpg';
+    btn.textContent = ' Download JPG';
     download.insertAdjacentElement('afterend', btn);
     return () => btn.remove();
   };

@@ -42,7 +42,7 @@ pub(crate) async fn render_image_response(
     let target = if requested.is_empty() {
         match mime_type.as_deref() {
             Some("image/png") => "png",
-            Some("image/avif") => "avif",
+            Some("image/avif") => "webp",
             _ => "jpeg",
         }
     } else {
@@ -864,7 +864,7 @@ pub(crate) async fn prewarm_renditions(state: &AppState, media: &crate::models::
     };
     let key = format!("{}-orig", media.hash);
     let mime = Some(media.mime_type.clone());
-    let mut jobs: Vec<(Option<u32>, &str, u8)> = vec![(None, "avif", 85)];
+    let mut jobs: Vec<(Option<u32>, &str, u8)> = Vec::new();
     for size in [360u32, 450, 600] {
         jobs.push((Some(size), "webp", 85));
     }
@@ -1053,6 +1053,15 @@ async fn media_thumbnail(
     let media = db::find_media(state.pool()?, id)
         .await?
         .ok_or(AppError::NotFound)?;
+    if query
+        .format
+        .as_deref()
+        .is_some_and(|format| format.eq_ignore_ascii_case("avif"))
+    {
+        return Err(AppError::BadRequest(
+            "AVIF thumbnails are not supported".into(),
+        ));
+    }
     if query.size.is_some() || query.format.is_some() {
         // AVIF thumbnails are not decodable in-process; render requested
         // sizes from the original (or its JPEG transcode), which is sharper

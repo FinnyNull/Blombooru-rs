@@ -275,7 +275,7 @@ GET /api/media/{id}/file
 GET /api/media/{id}/thumbnail
 ```
 
-Streams the JPEG thumbnail.
+Streams the WebP thumbnail.
 
 ### Get file metadata (EXIF etc.)
 

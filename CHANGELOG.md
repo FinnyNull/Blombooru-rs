@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 - Gallery preview variants for large/high-DPI tiles are now WebP too, and the
   broken-thumbnail fallback no longer renders a JPEG. WebP is the only
   thumbnail format the gallery requests.
+- AVIF is no longer accepted as a thumbnail format, and the toolkit save-as
+  download now produces a maximum-quality JPEG (q100) instead of AVIF.
 
 ### Fixed
 
