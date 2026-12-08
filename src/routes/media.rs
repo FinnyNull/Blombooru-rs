@@ -49,18 +49,24 @@ pub(crate) async fn render_image_response(
         match requested.as_str() {
             "png" => "png",
             "avif" => "avif",
+            "webp" => "webp",
             "jpeg" | "jpg" => "jpeg",
             _ => return Err(AppError::BadRequest("Unsupported image format".into())),
         }
     };
     let quality = query
         .q
-        .unwrap_or(if target == "avif" { 60 } else { 92 })
+        .unwrap_or(match target {
+            "avif" => 60,
+            "webp" => 85,
+            _ => 92,
+        })
         .clamp(30, 100);
     let cache_path = cache_key.map(|key| {
         let extension = match target {
             "png" => "png",
             "avif" => "avif",
+            "webp" => "webp",
             _ => "jpg",
         };
         let size_part = size
@@ -105,6 +111,9 @@ pub(crate) async fn render_image_response(
         match target {
             "avif" => {
                 return crate::media::encode_avif(&image, quality);
+            }
+            "webp" => {
+                return crate::media::encode_webp(&image, f32::from(quality));
             }
             "png" => {
                 let rgba = image.to_rgba8();
@@ -153,6 +162,7 @@ pub(crate) async fn render_image_response(
             match target {
                 "png" => "image/png",
                 "avif" => "image/avif",
+                "webp" => "image/webp",
                 _ => "image/jpeg",
             },
         )
@@ -856,7 +866,7 @@ pub(crate) async fn prewarm_renditions(state: &AppState, media: &crate::models::
     let mime = Some(media.mime_type.clone());
     let mut jobs: Vec<(Option<u32>, &str, u8)> = vec![(None, "avif", 85)];
     for size in [360u32, 450, 600] {
-        jobs.push((Some(size), "avif", 60));
+        jobs.push((Some(size), "webp", 85));
     }
     if media.mime_type == "image/jxl" {
         jobs.push((None, "jpeg", 92));
@@ -1051,7 +1061,7 @@ async fn media_thumbnail(
             .thumbnail_path
             .as_deref()
             .is_some_and(|relative| relative.to_ascii_lowercase().ends_with(".avif"));
-        let use_thumbnail = query.size.map(|value| value <= 480).unwrap_or(false) && !thumb_is_avif;
+        let use_thumbnail = query.size.map(|value| value <= 400).unwrap_or(false) && !thumb_is_avif;
         let fallback = if matches!(
             media.mime_type.as_str(),
             "image/avif" | "image/heic" | "image/heif"

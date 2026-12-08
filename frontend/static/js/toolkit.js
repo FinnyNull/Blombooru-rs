@@ -274,7 +274,7 @@
         const rect = item.getBoundingClientRect();
         if (rect.bottom < -700 || rect.top > window.innerHeight + 700) return;
         if (item.clientWidth * dpr < 330) return;
-        const src = '/api/media/' + id + '/thumbnail?size=' + target + '&format=avif';
+        const src = '/api/media/' + id + '/thumbnail?size=' + target + '&format=webp';
         if (img.dataset.bbtpSrc === src) return;
         if (!img.dataset.bbtpOrig) img.dataset.bbtpOrig = img.getAttribute('src') || '';
         img.dataset.bbtpSrc = src;

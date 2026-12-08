@@ -11,6 +11,9 @@ All notable changes to this project are documented here. The format follows
 - Image thumbnails are now lossy WebP (quality 85) instead of AVIF. The
   server can decode WebP with the `image` crate, and the existing "Regenerate
   thumbnails" maintenance job converts old AVIF thumbnails.
+- Gallery preview variants for large/high-DPI tiles are now WebP too, and the
+  broken-thumbnail fallback no longer renders a JPEG. WebP is the only
+  thumbnail format the gallery requests.
 
 ### Fixed
 

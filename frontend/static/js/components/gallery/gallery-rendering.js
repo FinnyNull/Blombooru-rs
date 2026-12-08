@@ -407,15 +407,9 @@ Object.assign(BaseGallery.prototype, {
             }
         };
 
-        let triedJpegFallback = false;
         img.onerror = () => {
-            // Thumbnails are AVIF now; older browsers get a rendered JPEG
-            // variant instead of a broken tile.
-            if (!triedJpegFallback && img.src.includes('/api/media/')) {
-                triedJpegFallback = true;
-                img.src = `/api/media/${media.id}/thumbnail?format=jpeg&size=400${media.hash ? '&v=' + media.hash : ''}`;
-                return;
-            }
+            // Thumbnails are WebP; browsers that cannot decode them get the
+            // placeholder instead of a rasterised fallback.
             img.classList.add('loaded');
             positionGalleryOverlays(item);
             img.src = '/static/images/no-thumbnail.png';
