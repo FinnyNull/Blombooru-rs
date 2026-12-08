@@ -25,7 +25,7 @@ hex = "0.4"
 http = "1.6"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff", "avif", "rayon"] }
 infer = "0.22"
-jsonwebtoken = "12"
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
 kamadak-exif = "0.6"
 libc = "0.2"
 jxl-oxide = { version = "0.12.6", default-features = false, features = ["image"] }
