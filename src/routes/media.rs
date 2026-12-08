@@ -869,7 +869,7 @@ pub(crate) async fn prewarm_renditions(state: &AppState, media: &crate::models::
         jobs.push((Some(size), "webp", 85));
     }
     if media.mime_type == "image/jxl" {
-        jobs.push((None, "jpeg", 92));
+        jobs.push((None, "webp", 90));
     }
     for (size, format, quality) in jobs {
         let query = ImageQuery {
@@ -1007,7 +1007,7 @@ async fn media_file(
         media.transcoded_path.as_deref().unwrap_or(&media.path)
     };
     let path = resolve_media_path(&state, relative)?;
-    // Browsers cannot decode JPEG XL; serve a cached JPEG for viewing while
+    // Browsers cannot decode JPEG XL; serve a cached WebP for viewing while
     // keeping the original for downloads.
     if !query.download && media.transcoded_path.is_none() && media.mime_type == "image/jxl" {
         return render_image_response(
@@ -1016,8 +1016,8 @@ async fn media_file(
             Some(media.mime_type.clone()),
             ImageQuery {
                 size: None,
-                format: Some("jpeg".into()),
-                q: None,
+                format: Some("webp".into()),
+                q: Some(90),
             },
             Some(format!("{}-orig", media.hash)),
         )
@@ -1048,7 +1048,7 @@ struct FileQuery {
 async fn media_thumbnail(
     State(state): State<AppState>,
     Path(id): Path<i64>,
-    Query(query): Query<ImageQuery>,
+    Query(mut query): Query<ImageQuery>,
 ) -> AppResult<Response> {
     let media = db::find_media(state.pool()?, id)
         .await?
@@ -1061,6 +1061,9 @@ async fn media_thumbnail(
         return Err(AppError::BadRequest(
             "AVIF thumbnails are not supported".into(),
         ));
+    }
+    if query.format.is_none() && query.size.is_some() {
+        query.format = Some("webp".into());
     }
     if query.size.is_some() || query.format.is_some() {
         // AVIF thumbnails are not decodable in-process; render requested

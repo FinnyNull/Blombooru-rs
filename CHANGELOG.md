@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format follows
   thumbnail format the gallery requests.
 - AVIF is no longer accepted as a thumbnail format, and the toolkit save-as
   download now produces a maximum-quality JPEG (q100) instead of AVIF.
+- JPEG XL originals are now displayed as WebP (q90) instead of JPEG,
+  and size-only thumbnail requests default to WebP.
 
 ### Fixed
 
