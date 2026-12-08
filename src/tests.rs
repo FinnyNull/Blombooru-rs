@@ -1121,3 +1121,25 @@ fn jwt_sign_and_verify_round_trip() {
     .expect("decode token");
     assert_eq!(data.claims.sub, "admin");
 }
+
+#[test]
+fn ensure_dir_creates_missing_directories() {
+    let base =
+        std::env::temp_dir().join(format!("bb-ensure-dir-{}", uuid::Uuid::new_v4().simple()));
+    let nested = base.join("a/b/c");
+    crate::config::ensure_dir(&nested);
+    assert!(nested.is_dir());
+    // A regular file where a directory is expected must warn, not panic.
+    let file = base.join("afile");
+    std::fs::write(&file, b"x").unwrap();
+    crate::config::ensure_dir(&file);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn generate_secret_is_long_enough_and_varies() {
+    let a = crate::config::generate_secret();
+    let b = crate::config::generate_secret();
+    assert!(a.len() >= 32);
+    assert_ne!(a, b);
+}

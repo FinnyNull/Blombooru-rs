@@ -47,7 +47,10 @@ COPY LICENSE ACKNOWLEDGEMENTS.md /app/
 COPY migrations /app/migrations
 RUN chmod +x /app/blombooru-rs
 
-# Run as uid 0 inside the rootless user namespace so bind mounts stay writable.
+# Default to appuser (uid 10001) like the other images so named volumes
+# initialized from this image stay writable regardless of how the image
+# was built. The homelab quadlet deployment deliberately overrides this
+# with User=0 + UserNS=keep-id so bind-mounted files appear host-owned.
 ENV RUST_LOG=info \
     PORT=8080 \
     DATA_DIR=/data \
@@ -57,4 +60,5 @@ ENV RUST_LOG=info \
     LD_LIBRARY_PATH=/opt/onnxruntime/lib \
     BLOMBOORU_WD_TAGGER_DEVICE=cuda
 EXPOSE 8080
+USER appuser
 CMD ["/app/blombooru-rs"]
