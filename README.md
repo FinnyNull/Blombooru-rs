@@ -124,7 +124,8 @@ More in [docs/Gallery.md](docs/Gallery.md).
 git clone https://github.com/FinnyNull/Blombooru-rs.git
 cd blombooru-rs
 cp .env.example .env
-# Set POSTGRES_PASSWORD and SECRET_KEY (openssl rand -hex 32)
+# Set POSTGRES_PASSWORD and SECRET_KEY (openssl rand -hex 32);
+# set DATABASE_URL in .env only to use an external PostgreSQL
 podman compose up -d --build
 ```
 
