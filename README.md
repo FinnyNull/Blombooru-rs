@@ -125,7 +125,9 @@ git clone https://github.com/FinnyNull/Blombooru-rs.git
 cd blombooru-rs
 cp .env.example .env
 # Set POSTGRES_PASSWORD and SECRET_KEY (openssl rand -hex 32);
-# set DATABASE_URL in .env only to use an external PostgreSQL
+# set DATABASE_URL in .env only to use an external PostgreSQL.
+# Existing .env files must add DB_HOST=db and DB_PORT=5432 (the bundled
+# db service address) - compose no longer hard-codes db:5432.
 podman compose up -d --build
 ```
 

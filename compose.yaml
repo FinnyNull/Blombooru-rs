@@ -16,7 +16,7 @@ services:
     environment:
       # A full DATABASE_URL set in .env wins (e.g. an external PostgreSQL);
       # otherwise it is built from POSTGRES_* plus DB_HOST/DB_PORT below.
-      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${DB_HOST:-db}:${DB_PORT:-5432}/${POSTGRES_DB:-blombooru}}
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@${DB_HOST:?set DB_HOST in .env}:${DB_PORT:?set DB_PORT in .env}/${POSTGRES_DB:-blombooru}}
       SECRET_KEY: ${SECRET_KEY:-}
       APP_NAME: ${APP_NAME:-Blombooru}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
