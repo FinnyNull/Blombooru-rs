@@ -17,7 +17,7 @@
     {% endif %}
     {% block pwa %}
     <link rel="manifest" href="/manifest.json?v={{ cache_buster }}">
-    <script>
+    <script nonce="{{ csp_nonce }}">
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
                 navigator.serviceWorker.register('/sw.js?v={{ cache_buster }}')
@@ -35,22 +35,22 @@
     <link rel="stylesheet" href="/static/css/tailwind.css?v={{ cache_buster }}">
     <link rel="stylesheet" href="/static/css/main.css?v={{ cache_buster }}-stars5">
     <link id="theme-stylesheet" rel="stylesheet" href="{{ current_theme.css_path if current_theme else '' }}">
-    <script>
+    <script nonce="{{ csp_nonce }}">
         window.CURRENT_LANGUAGE = '{{ current_language() }}';
         window.SIDEBAR_FILTER_MODE = '{{ sidebar_filter_mode if sidebar_filter_mode is defined else "" }}';
         window._appName = '{{ app_name | e }}';
     </script>
-    <script id="translations-data" type="application/json">
+    <script nonce="{{ csp_nonce }}" id="translations-data" type="application/json">
         {{ get_translations_json() | safe }}
     </script>
-    <script id="keybindings-data" type="application/json">
+    <script nonce="{{ csp_nonce }}" id="keybindings-data" type="application/json">
         {{ get_keybindings_json() | safe }}
     </script>
-    <script id="format-registry-data" type="application/json">
+    <script nonce="{{ csp_nonce }}" id="format-registry-data" type="application/json">
         {{ get_supported_formats_json() | safe }}
     </script>
     {% if not current_theme %}
-    <script>
+    <script nonce="{{ csp_nonce }}">
         // Load theme on page load
         (async function loadTheme() {
             try {
@@ -84,7 +84,8 @@
     {% set bg = custom_background() %}
     {% set _is_login = is_login_page if is_login_page is defined else false %}
     {% set _is_shared = is_shared_page if is_shared_page is defined else false %}
-    {% if bg.enabled and bg.media_id and not _is_login and (not _is_shared or not require_auth()) %}
+    {% set bg_url = custom_background_url() if (not _is_login and (not _is_shared or not require_auth())) else none %}
+    {% if bg_url %}
     {% set z = (bg.zoom if bg.zoom is defined else 100) / 100.0 %}
     {% set is_intrinsic = (bg.size in ['tile', 'auto']) %}
     {% set inv_z = (1.0 / z) if (is_intrinsic and z > 0 and z < 1.0) else 1.0 %} <style>
@@ -92,7 +93,7 @@
         position: fixed; z-index: -1; pointer-events: none;
         width: {{ 100 * inv_z }}%; height: {{ 100 * inv_z }}%;
         left: {{ bg.position_x * (1.0 - inv_z) }}%; top: {{ bg.position_y * (1.0 - inv_z) }}%;
-        background-image: url('/api/media/{{ bg.media_id }}/file');
+        background-image: url('{{ bg_url | safe }}');
         background-size: {{ 'auto' if bg.size == 'tile' else bg.size }};
         background-position: {{ bg.position_x }}% {{ bg.position_y }}%;
         background-repeat: {{ 'repeat' if bg.size == 'tile' else 'no-repeat' }};
@@ -282,6 +283,10 @@
                     </form>
                 </div>
             </div>
+            {% if is_admin(request) %}
+            <div id="ai-tagger-job-banner" class="border-t surface-light" style="display: none;" role="status"
+                aria-live="polite"></div>
+            {% endif %}
         </header>
         {% endblock %}
         {% endif %}
@@ -323,7 +328,8 @@
             {% endif %}
         </main>
 
-        <script src="/static/js/components/icons.js?v={{ cache_buster }}" defer></script>
+        <script src="/static/js/core/dom-fallbacks.js?v={{ cache_buster }}" defer></script>
+<script src="/static/js/components/icons.js?v={{ cache_buster }}" defer></script>
         <script src="/static/js/components/modal-helper.js?v={{ cache_buster }}" defer></script>
         <script src="/static/js/components/model-download-modal.js?v={{ cache_buster }}" defer></script>
         <script src="/static/js/components/keybinding-manager.js?v={{ cache_buster }}" defer></script>
@@ -341,9 +347,10 @@
         <script src="/static/js/components/tag-preview.js?v={{ cache_buster }}" defer></script>
         <script src="/static/js/format-registry.js?v={{ cache_buster }}" defer></script>
         <script src="/static/js/components/tag-autocomplete.js?v={{ cache_buster }}" defer></script>
+<script src="/static/js/components/ai-tagger-job-banner.js?v={{ cache_buster }}" defer></script>
 
         {% if show_header is not defined or show_header %}
-        <script>
+        <script nonce="{{ csp_nonce }}">
             // Initialize tag autocomplete
             document.addEventListener('DOMContentLoaded', () => {
                 const searchInput = document.getElementById('search-input');
@@ -366,7 +373,7 @@
         </script>
         {% endif %}
 
-        <script>
+        <script nonce="{{ csp_nonce }}">
             document.addEventListener('DOMContentLoaded', () => {
                 const header = document.getElementById('main-header');
                 const mainScroll = document.getElementById('main-scroll');

@@ -73,7 +73,7 @@ pub fn media_type(filename: &str, detected: &str) -> Option<(&'static str, &'sta
 }
 
 /// Map a detected MIME type to the media type/mime we can actually decode.
-fn canonical_mime(mime: &str) -> Option<(&'static str, &'static str)> {
+pub(crate) fn canonical_mime(mime: &str) -> Option<(&'static str, &'static str)> {
     match mime {
         "image/jpeg" => Some(("image", "image/jpeg")),
         "image/png" => Some(("image", "image/png")),

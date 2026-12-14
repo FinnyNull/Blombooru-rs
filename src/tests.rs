@@ -346,9 +346,9 @@ async fn production_router_builds_and_ai_routes_require_admin() {
         .unwrap();
     let app2 = crate::build_router(crate::state::AppState::new(config).await.unwrap());
     let response = app2.oneshot(request).await.unwrap();
-    // Endpoint is registered; without a database it reports 404 instead of
-    // falling through to the generic compat handler.
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // On a fresh database the auth gate protects this route until setup is
+    // completed (public/onboarding routes remain reachable).
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
     std::fs::remove_dir_all(root).unwrap();
 }

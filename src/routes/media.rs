@@ -16,7 +16,7 @@ use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use image::ImageEncoder;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -191,8 +191,10 @@ pub fn router() -> Router<AppState> {
             "/batch-metadata",
             post(crate::routes::compat::batch_metadata_route),
         )
+        .route("/batch-scan-dates", post(batch_scan_dates))
         .route("/bulk-update-tags", post(bulk_tags))
         .route("/bulk-update-ratings", post(bulk_ratings))
+        .route("/bulk-update-metadata", post(bulk_update_metadata))
         .route("/bulk-tags", patch(bulk_tags))
         .route("/bulk-ratings", patch(bulk_ratings))
         .route("/preview-description", post(preview_description))
@@ -1180,15 +1182,29 @@ async fn related_media(
             "SELECT m.id, m.filename, m.path, m.transcoded_path, m.thumbnail_path, m.hash, m.file_type::text AS file_type, \
              m.mime_type, m.file_size, m.width, m.height, m.duration, m.rating::text AS rating, m.star_rating, m.uploaded_at, m.custom_date, \
              m.is_shared, m.share_uuid, m.share_ai_metadata, m.share_language, m.source, m.description, m.parent_id, \
-             m.parent_sort_position FROM media m JOIN media_tags mt ON mt.media_id = m.id WHERE mt.tag_id = $1 AND m.id <> $2 LIMIT 20",
+             m.parent_sort_position FROM media m JOIN media_tags mt ON mt.media_id = m.id WHERE mt.tag_id = $1 AND m.id <> $2 LIMIT 200",
         )
         .bind(tag.id)
         .bind(id)
         .fetch_all(state.pool()?)
         .await?;
-        items = load_tags_for_response(state.pool()?, rows).await?;
+        // Only suggest one member per parent-child family and exclude the
+        // current item's own family, mirroring the upstream similarity index.
+        let target_group = media.parent_id.unwrap_or(media.id);
+        let mut seen_groups = std::collections::HashSet::new();
+        let mut filtered = Vec::new();
+        for row in rows {
+            let group_id = row.parent_id.unwrap_or(row.id);
+            if group_id == target_group || !seen_groups.insert(group_id) {
+                continue;
+            }
+            filtered.push(row);
+            if filtered.len() >= 20 {
+                break;
+            }
+        }
+        items = load_tags_for_response(state.pool()?, filtered).await?;
     }
-    let _ = media;
     Ok(Json(json!({ "items": items, "status": "ready" })))
 }
 
@@ -1308,7 +1324,42 @@ async fn batch_media(
     if payload.ids.len() > 500 {
         return Err(AppError::BadRequest("Too many media IDs".into()));
     }
-    let _projection = payload.projection.as_deref();
+    if payload.projection.as_deref() == Some("info") {
+        let rows = sqlx::query_as::<
+            _,
+            (
+                i64,
+                String,
+                String,
+                chrono::DateTime<chrono::Utc>,
+                chrono::DateTime<chrono::Utc>,
+                Option<String>,
+            ),
+        >(
+            "SELECT id, filename, file_type::text, uploaded_at, \
+             COALESCE(custom_date, uploaded_at), source \
+             FROM media WHERE id = ANY($1)",
+        )
+        .bind(&payload.ids)
+        .fetch_all(state.pool()?)
+        .await?;
+        let items = rows
+            .into_iter()
+            .map(
+                |(id, filename, file_type, uploaded_at, custom_date, source)| {
+                    json!({
+                        "id": id,
+                        "filename": filename,
+                        "file_type": file_type,
+                        "uploaded_at": uploaded_at,
+                        "custom_date": custom_date,
+                        "source": source,
+                    })
+                },
+            )
+            .collect::<Vec<_>>();
+        return Ok(Json(json!({ "items": items })));
+    }
     let items = sqlx::query_as::<_, crate::models::Media>(
         "SELECT id, filename, path, transcoded_path, thumbnail_path, hash, \
          file_type::text AS file_type, mime_type, file_size, width, height, duration, rating::text AS rating, star_rating, \
@@ -1429,6 +1480,243 @@ async fn bulk_ratings(
     Ok(Json(
         json!({ "status": "success", "updated_count": ids.len(), "updated_media_ids": ids }),
     ))
+}
+
+#[derive(Debug, Deserialize)]
+struct BatchIdsRequest {
+    ids: Vec<i64>,
+}
+
+async fn booru_source_date(source: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    let url = url::Url::parse(source.trim()).ok()?;
+    let id = crate::routes::url_import::booru_post_id(&url)?;
+    let mut api_url = url.clone();
+    api_url.set_path(&format!("/posts/{id}.json"));
+    api_url.set_query(None);
+    api_url.set_fragment(None);
+    let fetched = crate::safe_fetch::fetch(api_url.as_str(), 16 * 1024 * 1024)
+        .await
+        .ok()?;
+    if !fetched.status.is_success() {
+        return None;
+    }
+    let data: Value = serde_json::from_slice(&fetched.bytes).ok()?;
+    let raw = data["created_at"]
+        .as_str()
+        .or_else(|| data["uploaded_at"].as_str())?;
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|date| date.with_timezone(&chrono::Utc))
+}
+
+async fn batch_scan_dates(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+    Json(payload): Json<BatchIdsRequest>,
+) -> AppResult<Json<Value>> {
+    require_write(&state, &headers, &uri).await?;
+    if payload.ids.len() > 500 {
+        return Err(AppError::BadRequest("Too many media IDs".into()));
+    }
+    if payload.ids.is_empty() {
+        return Ok(Json(json!({ "items": {} })));
+    }
+    let pool = state.pool()?;
+    let rows = sqlx::query_as::<_, (i64, String, Option<String>)>(
+        "SELECT id, path, source FROM media WHERE id = ANY($1)",
+    )
+    .bind(&payload.ids)
+    .fetch_all(pool)
+    .await?;
+    let mut items = serde_json::Map::new();
+    for (id, relative_path, source) in rows {
+        let mut resolved_date = None;
+        let mut origin = None;
+        if let Some(source) = source.as_deref() {
+            if let Some(date) = booru_source_date(source).await {
+                resolved_date = Some(date);
+                origin = Some("booru".to_owned());
+            }
+        }
+        if resolved_date.is_none() {
+            if let Ok(path) = resolve_media_path(&state, &relative_path) {
+                let parsed = crate::metadata::parse(&path);
+                if let Some(date) = parsed
+                    .date
+                    .as_deref()
+                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+                {
+                    resolved_date = Some(date.with_timezone(&chrono::Utc));
+                    origin = Some(parsed.confidence.to_owned());
+                }
+            }
+        }
+        items.insert(
+            id.to_string(),
+            json!({
+                "custom_date": resolved_date.map(|date| date.to_rfc3339()),
+                "origin": origin,
+            }),
+        );
+    }
+    Ok(Json(json!({ "items": items })))
+}
+
+#[derive(Debug, Deserialize)]
+struct BulkMetadataItem {
+    id: i64,
+    #[serde(default)]
+    custom_date: Option<Value>,
+    #[serde(default)]
+    source: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct BulkMetadataRequest {
+    items: Vec<BulkMetadataItem>,
+}
+
+async fn bulk_update_metadata(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+    Json(payload): Json<BulkMetadataRequest>,
+) -> AppResult<Json<Value>> {
+    require_write(&state, &headers, &uri).await?;
+    if payload.items.len() > 500 {
+        return Err(AppError::BadRequest("Too many items (max 500)".into()));
+    }
+    if payload.items.is_empty() {
+        return Ok(Json(json!({
+            "status": "success",
+            "updated_count": 0,
+            "updated_media_ids": [],
+        })));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for item in &payload.items {
+        if !seen.insert(item.id) {
+            return Err(AppError::BadRequest(
+                "Duplicate media IDs in update request".into(),
+            ));
+        }
+    }
+    let mut parsed = Vec::with_capacity(payload.items.len());
+    for item in payload.items {
+        let custom_date = match item.custom_date {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(value)) if value.trim().is_empty() => Some(None),
+            Some(Value::String(value)) => {
+                let parsed = chrono::DateTime::parse_from_rfc3339(value.trim())
+                    .map_err(|_| {
+                        AppError::BadRequest(format!(
+                            "Invalid custom_date format for media ID {}",
+                            item.id
+                        ))
+                    })?
+                    .with_timezone(&chrono::Utc);
+                Some(Some(parsed))
+            }
+            Some(_) => {
+                return Err(AppError::BadRequest(format!(
+                    "Invalid custom_date format for media ID {}",
+                    item.id
+                )))
+            }
+        };
+        let source = match item.source {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(value)) => {
+                let trimmed = value.trim();
+                Some(if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_owned())
+                })
+            }
+            Some(_) => {
+                return Err(AppError::BadRequest(format!(
+                    "Invalid source value for media ID {}",
+                    item.id
+                )))
+            }
+        };
+        parsed.push((item.id, custom_date, source));
+    }
+    let ids = parsed.iter().map(|(id, _, _)| *id).collect::<Vec<_>>();
+    let mut tx = state.pool()?.begin().await?;
+    let rows = sqlx::query_as::<
+        _,
+        (
+            i64,
+            chrono::DateTime<chrono::Utc>,
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<String>,
+        ),
+    >(
+        "SELECT id, uploaded_at, custom_date, source FROM media WHERE id = ANY($1) FOR UPDATE",
+    )
+    .bind(&ids)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut existing = std::collections::HashMap::new();
+    for (id, uploaded_at, custom_date, source) in rows {
+        existing.insert(id, (uploaded_at, custom_date, source));
+    }
+    let missing = ids
+        .iter()
+        .copied()
+        .filter(|id| !existing.contains_key(id))
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        let sample = missing.into_iter().take(10).collect::<Vec<_>>();
+        return Err(AppError::BadRequest(format!(
+            "Media items not found: {sample:?}"
+        )));
+    }
+    let mut updated_ids = Vec::new();
+    for (id, custom_date, source) in parsed {
+        let (uploaded_at, current_date, current_source) = existing
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| AppError::BadRequest(format!("Media item not found: {id}")))?;
+        let mut changed = false;
+        let mut target_date = current_date;
+        let mut target_source = current_source;
+        if let Some(value) = custom_date {
+            let target = value.unwrap_or(uploaded_at);
+            if target_date != Some(target) {
+                target_date = Some(target);
+                changed = true;
+            }
+        }
+        if let Some(value) = source {
+            if target_source != value {
+                target_source = value;
+                changed = true;
+            }
+        }
+        if changed {
+            sqlx::query(
+                "UPDATE media SET custom_date = $1, source = $2, updated_at = now() WHERE id = $3",
+            )
+            .bind(target_date)
+            .bind(target_source)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            updated_ids.push(id);
+        }
+    }
+    tx.commit().await?;
+    Ok(Json(json!({
+        "status": "success",
+        "updated_count": updated_ids.len(),
+        "updated_media_ids": updated_ids,
+    })))
 }
 
 #[derive(Debug, Deserialize)]

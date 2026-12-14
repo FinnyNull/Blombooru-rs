@@ -29,7 +29,7 @@ struct ProxyQuery {
 }
 
 /// `/posts/12448837` and `/posts/12448837.json` both resolve to post 12448837.
-fn booru_post_id(url: &Url) -> Option<i64> {
+pub(crate) fn booru_post_id(url: &Url) -> Option<i64> {
     let segments = url
         .path_segments()?
         .filter(|part| !part.is_empty())
@@ -166,9 +166,25 @@ async fn probe_direct(url: &Url) -> AppResult<Value> {
     }
     let content_type = fetched.content_type;
     let bytes = fetched.bytes;
-    let (width, height) = image::load_from_memory(&bytes)
-        .map(|image| (Some(image.width() as i64), Some(image.height() as i64)))
-        .unwrap_or((None, None));
+    let detected = infer::get(&bytes).map(|kind| kind.mime_type());
+    let is_image = detected.is_some_and(|mime| mime.starts_with("image/"));
+    let (width, height) = if is_image {
+        // Read dimensions from the header without allocating the full decoded
+        // image, and reject decompression bombs before any pixel buffer exists.
+        let dimensions = image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format()
+            .ok()
+            .and_then(|reader| reader.into_dimensions().ok());
+        match dimensions {
+            Some((width, height)) if u64::from(width) * u64::from(height) <= 100_000_000 => {
+                (Some(width as i64), Some(height as i64))
+            }
+            Some(_) => return Err(AppError::BadRequest("Remote image is too large".into())),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
     let filename = url
         .path_segments()
         .and_then(|mut parts| parts.next_back().map(str::to_owned))
@@ -243,9 +259,20 @@ async fn proxy_media_url(
             fetched.status.as_u16()
         )));
     }
+    // Never reflect an arbitrary remote Content-Type: only verified media bytes
+    // may be served from this same-origin endpoint.
+    let detected = infer::get(&fetched.bytes)
+        .map(|kind| kind.mime_type())
+        .unwrap_or("application/octet-stream");
+    let Some((_, mime_type)) = crate::media::canonical_mime(detected) else {
+        return Err(AppError::BadRequest(
+            "Remote URL did not return a supported image or video".into(),
+        ));
+    };
     Response::builder()
-        .header(CONTENT_TYPE, fetched.content_type)
+        .header(CONTENT_TYPE, mime_type)
         .header(CACHE_CONTROL, "no-store")
+        .header("x-content-type-options", "nosniff")
         .body(Body::from(fetched.bytes.to_vec()))
         .map_err(|error| AppError::Internal(error.to_string()))
 }

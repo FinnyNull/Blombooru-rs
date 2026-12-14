@@ -21,6 +21,7 @@ pub struct AppStateInner {
     pub demo: Option<crate::demo::DemoLibrary>,
     pub demo_jobs: crate::demo::DemoJobs,
     pub ai_tagger: Option<crate::ai_tagger::AiTaggerState>,
+    pub ai_tagger_jobs: std::sync::Arc<crate::ai_tagger::jobs::JobManager>,
     pub settings: RwLock<Settings>,
     pub templates: Environment<'static>,
     pub translations_arc: std::sync::Arc<HashMap<String, String>>,
@@ -109,6 +110,10 @@ impl AppState {
                 settings = crate::db::load_settings(pool).await?;
             }
         }
+        if !config.demo_mode && onboarding_required {
+            // Until setup completes, only the onboarding routes should be public.
+            settings.require_auth = true;
+        }
         let demo = if config.demo_mode {
             Some(
                 crate::demo::DemoLibrary::scan(config.media_dir.clone(), config.data_dir.clone())
@@ -124,6 +129,9 @@ impl AppState {
 
         let demo_mode = config.demo_mode;
         let ai_tagger = Some(crate::ai_tagger::new_state(config.data_dir.clone()));
+        let ai_tagger_jobs = std::sync::Arc::new(crate::ai_tagger::jobs::JobManager::new(
+            config.data_dir.clone(),
+        ));
         let media_root = config
             .media_dir
             .canonicalize()
@@ -190,6 +198,7 @@ impl AppState {
                 demo,
                 demo_jobs: crate::demo::DemoJobs::default(),
                 ai_tagger,
+                ai_tagger_jobs,
                 settings: RwLock::new(settings),
                 templates,
                 translations_arc: std::sync::Arc::new(translations.clone()),
@@ -233,9 +242,11 @@ fn load_translations(
     frontend_dir: &std::path::Path,
     language: &str,
 ) -> AppResult<(HashMap<String, String>, serde_json::Value)> {
-    let path = frontend_dir
-        .join("static/locales")
-        .join(format!("{language}.json"));
+    let locales_dir = frontend_dir.join("static/locales");
+    let mut path = locales_dir.join(format!("{language}.json"));
+    if !path.is_file() {
+        path = locales_dir.join("en.json");
+    }
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
     let mut translations = HashMap::new();
     flatten_translations(&value, "", &mut translations);

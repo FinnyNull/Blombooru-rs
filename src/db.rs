@@ -55,17 +55,6 @@ pub async fn catalog_revision(pool: &PgPool) -> AppResult<i64> {
     Ok(rev)
 }
 
-pub async fn create_user(pool: &PgPool, username: &str, password_hash: &str) -> AppResult<User> {
-    let user = sqlx::query_as::<_, User>(
-        "INSERT INTO users (username, password_hash) VALUES ($1, $2) RETURNING id, username, password_hash, token_version",
-    )
-    .bind(username)
-    .bind(password_hash)
-    .fetch_one(pool)
-    .await?;
-    Ok(user)
-}
-
 pub async fn find_user_by_username(pool: &PgPool, username: &str) -> AppResult<Option<User>> {
     Ok(sqlx::query_as::<_, User>(
         "SELECT id, username, password_hash, token_version FROM users WHERE username = $1",

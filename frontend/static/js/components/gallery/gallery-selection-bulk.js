@@ -45,6 +45,8 @@ Object.assign(BaseGallery.prototype, {
         const bulkRemoveBtn = document.getElementById('bulk-remove-btn');
         const bulkManageTagsBtn = document.getElementById('bulk-manage-tags-btn');
         const bulkRatingBtn = document.getElementById('bulk-rating-btn');
+        const bulkCustomDateBtn = document.getElementById('bulk-custom-date-btn');
+        const bulkSourceBtn = document.getElementById('bulk-source-btn');
 
         if (selectAllBtn) {
             selectAllBtn.addEventListener('click', () => this.handleSelectAll());
@@ -66,6 +68,18 @@ Object.assign(BaseGallery.prototype, {
         }
         if (bulkRatingBtn) {
             bulkRatingBtn.addEventListener('click', () => this.bulkChangeRating());
+        }
+        if (bulkCustomDateBtn) {
+            bulkCustomDateBtn.addEventListener('click', () => {
+                if (typeof BulkCustomDateModal === 'undefined') return;
+                this.openBulkModal('bulkCustomDateModal', BulkCustomDateModal);
+            });
+        }
+        if (bulkSourceBtn) {
+            bulkSourceBtn.addEventListener('click', () => {
+                if (typeof BulkSourceModal === 'undefined') return;
+                this.openBulkModal('bulkSourceModal', BulkSourceModal);
+            });
         }
     },
 
@@ -165,6 +179,18 @@ Object.assign(BaseGallery.prototype, {
         if (this.bulkWDTaggerModal) {
             this.bulkWDTaggerModal.show(this.selectedItems);
         }
+    },
+
+    openBulkModal(key, ModalClass) {
+        if (!this[key]) {
+            this[key] = new ModalClass({
+                onSave: () => {
+                    this.clearSelection();
+                    this.loadContent();
+                }
+            });
+        }
+        this[key].show(this.selectedItems);
     },
 
     // New handler for smart Select All

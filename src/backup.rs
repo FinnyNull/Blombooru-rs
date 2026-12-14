@@ -13,6 +13,7 @@ use sqlx::PgPool;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Seek, Write};
+use sha2::Digest;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tokio_util::io::ReaderStream;
@@ -202,6 +203,25 @@ pub fn settings_without_secrets(settings: &Settings) -> AppResult<Value> {
         ] {
             object.remove(key);
         }
+        if let Some(configs) = object
+            .get_mut("booru_configs")
+            .and_then(Value::as_array_mut)
+        {
+            for item in configs {
+                if let Some(entry) = item.as_object_mut() {
+                    entry.remove("api_key");
+                }
+            }
+        }
+        // Never leak the external AI tagger API key into portable backups.
+        if let Some(external) = object
+            .get_mut("wd_tagger")
+            .and_then(Value::as_object_mut)
+            .and_then(|tagger| tagger.get_mut("external"))
+            .and_then(Value::as_object_mut)
+        {
+            external.insert("api_key".into(), json!(""));
+        }
     }
     Ok(value)
 }
@@ -318,6 +338,7 @@ fn write_full_zip(
     media_dir: &Path,
     backup_json: Vec<u8>,
     tags_csv: Vec<u8>,
+    background_file: Option<(String, PathBuf)>,
 ) -> AppResult<()> {
     let mut zip = ZipWriter::new(File::create(path)?);
     add_bytes(&mut zip, "backup.json", &backup_json)?;
@@ -325,11 +346,57 @@ fn write_full_zip(
     for (name, source) in file_entries(&data_dir.join("custom_themes"), true) {
         add_file(&mut zip, &name, &source)?;
     }
+    if let Some((name, source)) = background_file {
+        add_file(&mut zip, &format!("custom_backgrounds/{name}"), &source)?;
+    }
     for (name, source) in media_entries(media_dir) {
         add_file(&mut zip, &name, &source)?;
     }
     zip.finish().map_err(zip_error)?;
     Ok(())
+}
+
+/// Active standalone uploaded wallpaper as `(filename, canonical path)`.
+fn active_background_file(data_dir: &Path, settings: &Settings) -> Option<(String, PathBuf)> {
+    let filename = crate::custom_background::active_uploaded_filename(settings)?;
+    let path = crate::custom_background::get_background_file_path(data_dir, &filename)?;
+    Some((filename, path))
+}
+
+/// Attach export metadata (`uploaded_sha256` / `uploaded_archive_path` or
+/// `media_hash`) to the settings copy embedded in a backup.
+async fn backup_settings(state: &AppState) -> AppResult<Value> {
+    let settings = settings_without_secrets(&*state.inner.settings.read().await)?;
+    let mut settings = settings;
+    let data_dir = &state.inner.config.data_dir;
+    let Some(raw_bg) = settings.get("custom_background").cloned() else {
+        return Ok(settings);
+    };
+    let mut bg = crate::custom_background::sanitize_custom_background(&raw_bg);
+    let uploaded = bg
+        .get("uploaded_filename")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    if let Some(filename) = uploaded {
+        if let Some(path) = crate::custom_background::get_background_file_path(data_dir, &filename) {
+            let bytes = tokio::fs::read(&path).await?;
+            let digest = hex::encode(sha2::Sha256::digest(&bytes));
+            bg["uploaded_sha256"] = json!(digest);
+            bg["uploaded_archive_path"] = json!(format!("custom_backgrounds/{filename}"));
+            bg["media_id"] = Value::Null;
+        } else {
+            bg["uploaded_filename"] = Value::Null;
+            if bg.get("media_id").and_then(Value::as_i64).is_none() {
+                bg["enabled"] = json!(false);
+            }
+        }
+    } else if let Some(media_id) = bg.get("media_id").and_then(Value::as_i64) {
+        if let Some(media) = crate::db::find_media(state.pool()?, media_id).await? {
+            bg["media_hash"] = json!(media.hash);
+        }
+    }
+    settings["custom_background"] = bg;
+    Ok(settings)
 }
 
 fn write_media_zip(path: &Path, media_dir: &Path) -> AppResult<()> {
@@ -678,7 +745,7 @@ async fn backup_json(state: &AppState) -> AppResult<Vec<u8>> {
             })
         })
         .collect::<Vec<_>>();
-    let settings = settings_without_secrets(&*state.inner.settings.read().await)?;
+    let settings = backup_settings(state).await?;
 
     let backup = json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -739,9 +806,20 @@ pub async fn full_backup_response(state: &AppState) -> AppResult<Response> {
     let path = staging_path(&dir, "full", "zip");
     let data_dir = state.inner.config.data_dir.clone();
     let media_dir = state.inner.config.media_dir.clone();
+    let background_file = {
+        let settings = state.inner.settings.read().await.clone();
+        active_background_file(&data_dir, &settings)
+    };
     let target = path.clone();
     tokio::task::spawn_blocking(move || {
-        write_full_zip(&target, &data_dir, &media_dir, backup_json, csv)
+        write_full_zip(
+            &target,
+            &data_dir,
+            &media_dir,
+            backup_json,
+            csv,
+            background_file,
+        )
     })
     .await
     .map_err(|error| AppError::Internal(error.to_string()))??;

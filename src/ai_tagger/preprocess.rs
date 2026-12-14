@@ -35,6 +35,7 @@ pub fn load_media_image(path: &Path) -> AppResult<DynamicImage> {
     }
 }
 
+#[allow(dead_code)]
 pub fn prepare_image(image: DynamicImage) -> AppResult<Array4<f32>> {
     let rgba = image.to_rgba8();
     let (width, height) = rgba.dimensions();
@@ -88,6 +89,7 @@ pub fn prepare_image(image: DynamicImage) -> AppResult<Array4<f32>> {
     Ok(tensor)
 }
 
+#[allow(dead_code)]
 pub fn validate_scores(scores: &[f32]) -> AppResult<()> {
     if scores.len() < NUM_CLASSES {
         return Err(AppError::Internal(format!(

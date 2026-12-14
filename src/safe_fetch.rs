@@ -29,6 +29,12 @@ fn blocked(ip: IpAddr) -> bool {
                 || v4.is_multicast()
                 || v4.is_broadcast()
                 || v4.is_documentation()
+                // 0.0.0.0/8 "this network"
+                || (raw >> 24) == 0
+                // 192.0.0.0/24 IETF protocol assignments
+                || (raw & 0xffff_ff00) == 0xc000_0000
+                // 192.88.99.0/24 deprecated 6to4 relay anycast
+                || (raw & 0xffff_ff00) == 0xc058_6300
                 // 100.64.0.0/10 carrier-grade NAT (cloud metadata / internal services)
                 || (raw & 0xffc0_0000) == 0x6440_0000
                 // 198.18.0.0/15 benchmarking range
@@ -42,12 +48,47 @@ fn blocked(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return blocked(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
+            let segments = v6.segments();
+            let first = segments[0];
+            // IPv4-compatible ::/96 (deprecated but still routable on some stacks).
+            if segments[..6].iter().all(|&segment| segment == 0) {
+                let embedded =
+                    std::net::Ipv4Addr::from(((segments[6] as u32) << 16) | segments[7] as u32);
+                return blocked(IpAddr::V4(embedded));
+            }
+            // NAT64 well-known prefix 64:ff9b::/96: validate embedded IPv4.
+            if segments[0] == 0x0064
+                && segments[1] == 0xff9b
+                && segments[2..6].iter().all(|&segment| segment == 0)
+            {
+                let embedded =
+                    std::net::Ipv4Addr::from(((segments[6] as u32) << 16) | segments[7] as u32);
+                return blocked(IpAddr::V4(embedded));
+            }
+            // NAT64 local-use prefix 64:ff9b:1::/48.
+            if segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2] == 0x0001 {
+                return true;
+            }
+            // 6to4 2002::/16 embeds an IPv4 address in segments 1-2.
+            if first == 0x2002 {
+                let embedded =
+                    std::net::Ipv4Addr::from(((segments[1] as u32) << 16) | segments[2] as u32);
+                return blocked(IpAddr::V4(embedded));
+            }
+            // Teredo 2001:0000::/32.
+            if first == 0x2001 && segments[1] == 0x0000 {
+                return true;
+            }
+            // Documentation range 2001:db8::/32.
+            if first == 0x2001 && segments[1] == 0x0db8 {
+                return true;
+            }
             v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 || (first & 0xfe00) == 0xfc00 // fc00::/7 unique local
                 || (first & 0xffc0) == 0xfe80 // fe80::/10 link local
+                || (first & 0xffc0) == 0xfec0 // fec0::/10 deprecated site-local
         }
     }
 }
@@ -171,6 +212,16 @@ mod tests {
             "::ffff:127.0.0.1",
             "::ffff:169.254.169.254",
             "fe80::1",
+            "0.1.2.3",
+            "192.0.0.1",
+            "192.88.99.1",
+            "::127.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b:1::1",
+            "2002:7f00:1::",
+            "2001::1",
+            "2001:db8::1",
+            "fec0::1",
         ] {
             let ip: IpAddr = raw.parse().unwrap();
             assert!(blocked(ip), "{raw} should be blocked");

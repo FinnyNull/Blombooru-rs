@@ -3,7 +3,7 @@ use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::search;
 use crate::state::AppState;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Multipart, Path, Query, State};
 use axum::http::{HeaderMap, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -45,6 +45,15 @@ pub fn router() -> Router<AppState> {
         .route("/shared/{uuid}/thumbnail", get(shared_thumbnail))
         .route("/shared/{uuid}/status", get(shared_status))
         .route("/shared/{uuid}/metadata", get(shared_metadata))
+        .route("/custom-background/file", get(public_custom_background_file))
+        .route(
+            "/admin/custom-background/upload",
+            post(upload_custom_background),
+        )
+        .route(
+            "/admin/custom-background/file",
+            get(admin_custom_background_file),
+        )
         .route("/admin/scan-media", post(scan_media))
         .route("/admin/stats", get(stats))
         .route("/admin/translations", get(admin_translations))
@@ -802,6 +811,163 @@ async fn admin_translations(
     let bytes = std::fs::read(&path).map_err(|_| AppError::NotFound)?;
     let value: Value = serde_json::from_slice(&bytes)?;
     Ok(Json(value))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BackgroundFileQuery {
+    v: Option<String>,
+}
+
+/// GET /api/custom-background/file — serve the enabled standalone uploaded
+/// wallpaper (public when the instance allows public reads).
+pub async fn public_custom_background_file(
+    State(state): State<AppState>,
+    Query(query): Query<BackgroundFileQuery>,
+) -> Response {
+    use crate::custom_background::{
+        background_file_response, background_version_token, get_background_file_path,
+        sanitize_custom_background,
+    };
+    let settings = state.inner.settings.read().await.clone();
+    let bg = sanitize_custom_background(
+        settings
+            .extra
+            .get("custom_background")
+            .unwrap_or(&Value::Null),
+    );
+    if !bg.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
+        return crate::custom_background::not_found_json("Custom background not enabled");
+    }
+    let Some(filename) = bg
+        .get("uploaded_filename")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return crate::custom_background::not_found_json(
+            "No uploaded custom background configured",
+        );
+    };
+    let Some(path) =
+        get_background_file_path(&state.inner.config.data_dir, &filename)
+    else {
+        return crate::custom_background::not_found_json("Custom background file not found");
+    };
+    let scope = if settings.require_auth {
+        "private"
+    } else {
+        "public"
+    };
+    let expected = background_version_token(&filename);
+    let version_matches = query
+        .v
+        .as_deref()
+        .is_some_and(|value| !value.is_empty() && value == expected);
+    let cache_control = if version_matches {
+        format!("{scope}, max-age=31536000, immutable")
+    } else {
+        format!("{scope}, no-cache")
+    };
+    background_file_response(path, &filename, &cache_control).await
+}
+
+/// GET /api/admin/custom-background/file — serve the saved uploaded wallpaper
+/// to authenticated admins even while it is disabled.
+pub async fn admin_custom_background_file(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    use crate::custom_background::{
+        background_file_response, get_background_file_path, sanitize_custom_background,
+    };
+    if let Err(error) = crate::auth::require_admin_or_demo(&state, &headers, &uri).await {
+        return error.into_response();
+    }
+    let settings = state.inner.settings.read().await.clone();
+    let bg = sanitize_custom_background(
+        settings
+            .extra
+            .get("custom_background")
+            .unwrap_or(&Value::Null),
+    );
+    let Some(filename) = bg
+        .get("uploaded_filename")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        return crate::custom_background::not_found_json("Custom background file not found");
+    };
+    let Some(path) =
+        get_background_file_path(&state.inner.config.data_dir, &filename)
+    else {
+        return crate::custom_background::not_found_json("Custom background file not found");
+    };
+    background_file_response(path, &filename, "private, no-cache").await
+}
+
+/// POST /api/admin/custom-background/upload — validate, sanitize and store a
+/// standalone wallpaper image.
+pub async fn upload_custom_background(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: Uri,
+    mut multipart: Multipart,
+) -> AppResult<Response> {
+    use crate::custom_background::{
+        validate_and_store_uploaded_background, MAX_WALLPAPER_BYTES,
+    };
+    crate::auth::require_admin_or_demo(&state, &headers, &uri).await?;
+    let mut raw: Option<Vec<u8>> = None;
+    while let Some(mut field) = multipart
+        .next_field()
+        .await
+        .map_err(|error| AppError::BadRequest(format!("Invalid upload: {error}")))?
+    {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = field
+            .chunk()
+            .await
+            .map_err(|error| AppError::BadRequest(format!("Invalid upload: {error}")))?
+        {
+            if data.len().saturating_add(chunk.len()) > MAX_WALLPAPER_BYTES {
+                return Err(AppError::PayloadTooLarge);
+            }
+            data.extend_from_slice(&chunk);
+        }
+        raw = Some(data);
+        break;
+    }
+    let Some(raw) = raw else {
+        return Ok(crate::custom_background::bad_request_json(
+            "No file was uploaded",
+        ));
+    };
+    if raw.is_empty() {
+        return Ok(crate::custom_background::bad_request_json(
+            "Uploaded file is empty",
+        ));
+    }
+    let data_dir = state.inner.config.data_dir.clone();
+    let active = {
+        let settings = state.inner.settings.read().await.clone();
+        crate::custom_background::active_uploaded_filename(&settings)
+    };
+    let stored = tokio::task::spawn_blocking(move || {
+        validate_and_store_uploaded_background(&data_dir, &raw, active.as_deref())
+    })
+    .await
+    .map_err(|error| AppError::Internal(error.to_string()))?;
+    match stored {
+        Ok(stored) => Ok(Json(json!({
+            "filename": stored.filename,
+            "size_bytes": stored.size_bytes
+        }))
+        .into_response()),
+        Err(detail) => Ok(crate::custom_background::bad_request_json(&detail)),
+    }
 }
 
 async fn health(State(state): State<AppState>) -> Response {
