@@ -2448,7 +2448,7 @@ mod tests {
             builder.push(format!("'{}'::tag_category_enum", category));
         });
         query.push(" ON CONFLICT (name) DO NOTHING");
-        let sql = query.sql().to_owned();
+        let sql = query.sql().as_str().to_owned();
         assert!(sql.contains("'general'::tag_category_enum"), "{sql}");
         assert!(!sql.contains(", ::"), "{sql}");
     }
