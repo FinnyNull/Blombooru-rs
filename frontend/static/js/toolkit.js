@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const TAG = '[Blombooru Toolkit]';
+  window.BLOMBOORU_DISPLAY_SIZE = window.BLOMBOORU_DISPLAY_SIZE || 1600;
   const PREFIX = 'bbtp.';
   const get = (key, fallback) => {
     try {
@@ -22,7 +23,7 @@
     { id: 'child-badge', label: 'Child count badge', group: 'Gallery', on: true },
     { id: 'download-zip', label: 'Download selected as ZIP', group: 'Gallery', on: true },
     { id: 'booru-meta-only', label: 'Booru import: metadata only', group: 'Upload', on: true },
-    { id: 'save-as', label: 'Download AVIF', group: 'Media', on: true },
+    { id: 'save-as', label: 'Download JPG', group: 'Media', on: true },
     { id: 'prefetch', label: 'Prefetch next / previous', group: 'Media', on: true },
     { id: 'collapse-memory', label: 'Remember collapsed sections', group: 'Media', on: true },
     { id: 'sticky-sidebar', label: 'Sticky info sidebar', group: 'Media', on: true },
@@ -274,7 +275,7 @@
         const rect = item.getBoundingClientRect();
         if (rect.bottom < -700 || rect.top > window.innerHeight + 700) return;
         if (item.clientWidth * dpr < 330) return;
-        const src = '/api/media/' + id + '/thumbnail?size=' + target + '&format=avif';
+        const src = '/api/media/' + id + '/thumbnail?size=' + target + '&format=webp';
         if (img.dataset.bbtpSrc === src) return;
         if (!img.dataset.bbtpOrig) img.dataset.bbtpOrig = img.getAttribute('src') || '';
         img.dataset.bbtpSrc = src;
@@ -607,23 +608,22 @@
   MOUNTS['save-as'] = function () {
     const id = mediaId();
     if (!id || !isMedia()) return () => {};
-    const format = get('s.save-as.format', 'avif');
-    const quality = Number(get('s.save-as.quality', 85)) || 85;
     const download = document.getElementById('download-btn');
     if (!download || !download.parentElement) return () => {};
     const btn = document.createElement('a');
     btn.id = 'bbtp-save';
     btn.className = download.className;
-    btn.href = '/api/media/' + id + '/convert?format=' + format + '&q=' + quality;
-    const extension = format === 'png' ? 'png' : (format === 'avif' ? 'avif' : 'jpg');
-    btn.download = 'media-' + id + '.' + extension;
-    btn.textContent = ' Download ' + format.toUpperCase();
+    btn.href = '/api/media/' + id + '/convert?format=jpeg&q=100';
+    btn.download = 'media-' + id + '.jpg';
+    btn.textContent = ' Download JPG';
     download.insertAdjacentElement('afterend', btn);
     return () => btn.remove();
   };
   MOUNTS['prefetch'] = function () {
     const added = [];
-    const off = addDecorator(() => {
+    let timer = null;
+    let listening = false;
+    const prefetch = () => {
       ['#nav-next-btn', '#nav-prev-btn'].forEach((sel) => {
         const link = document.querySelector(sel);
         const match = ((link && link.getAttribute('href')) || '').match(/\/media\/(\d+)/);
@@ -632,11 +632,36 @@
         if (added.indexOf(id) >= 0) return;
         added.push(id);
         const pre = document.createElement('link');
-        pre.rel = 'prefetch'; pre.as = 'fetch'; pre.href = '/api/media/' + id + '/file';
+        pre.rel = 'prefetch'; pre.as = 'fetch';
+        pre.href = '/api/media/' + id + '/thumbnail?size=' +
+          (window.BLOMBOORU_DISPLAY_SIZE || 1600) + '&format=webp';
         document.head.appendChild(pre);
       });
+    };
+    const schedule = () => {
+      if (timer) return;
+      const run = () => { timer = null; prefetch(); };
+      if (window.requestIdleCallback) timer = window.requestIdleCallback(run, { timeout: 2500 });
+      else timer = setTimeout(run, 1200);
+    };
+    const off = addDecorator(() => {
+      const main = document.getElementById('main-media-image');
+      if (!main) return;
+      if (main.dataset.fullLoaded === 'true') { schedule(); return; }
+      if (listening) return;
+      listening = true;
+      main.addEventListener('full-loaded', () => { listening = false; schedule(); }, { once: true });
     });
-    return () => { off(); added.length = 0; };
+    return () => {
+      off();
+      added.length = 0;
+      listening = false;
+      if (timer) {
+        if (window.cancelIdleCallback) window.cancelIdleCallback(timer);
+        else clearTimeout(timer);
+        timer = null;
+      }
+    };
   };
   MOUNTS['collapse-memory'] = function () {
     const sections = [

@@ -3,6 +3,7 @@ mod auth;
 mod backup;
 mod cache;
 mod config;
+mod custom_background;
 mod custom_themes;
 mod db;
 mod demo;
@@ -63,6 +64,7 @@ async fn main() -> AppResult<()> {
         );
     }
     let state = AppState::new(config.clone()).await?;
+    tokio::spawn(crate::ai_tagger::jobs::worker_loop(state.clone()));
     if let Some(tagger) = state.inner.ai_tagger.clone() {
         if tagger.is_downloaded() {
             tokio::spawn(async move {
@@ -134,8 +136,18 @@ fn redact_uri(uri: &axum::http::Uri) -> String {
     }
 }
 
-async fn security_headers(request: Request<Body>, next: Next) -> Response {
+async fn security_headers(mut request: Request<Body>, next: Next) -> Response {
     let started = std::time::Instant::now();
+    let nonce = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    // Overwrite any client-supplied value so templates only ever receive a
+    // server-generated nonce for their inline bootstrap/data script blocks.
+    if let Ok(value) = HeaderValue::from_str(&nonce) {
+        request.headers_mut().insert("x-csp-nonce", value);
+    }
     let secure = request
         .headers()
         .get("x-forwarded-proto")
@@ -143,14 +155,17 @@ async fn security_headers(request: Request<Body>, next: Next) -> Response {
         .is_some_and(|value| value.eq_ignore_ascii_case("https"));
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(
-            "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; \
-             style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; \
-             object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-        ),
+    let csp = format!(
+        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; \
+         style-src 'self' 'unsafe-inline'; script-src 'self' 'nonce-{nonce}'; \
+         object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     );
+    let csp_header = HeaderValue::from_str(&csp).unwrap_or_else(|_| {
+        HeaderValue::from_static(
+            "default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        )
+    });
+    headers.insert(header::CONTENT_SECURITY_POLICY, csp_header);
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
@@ -315,13 +330,11 @@ async fn auth_gate(
     } else {
         matches!(path, "/login" | "/manifest.json" | "/sw.js") || path.starts_with("/shared/")
     };
-    if !settings.require_auth
-        || public
-        || state
-            .inner
-            .onboarding_required
-            .load(std::sync::atomic::Ordering::Relaxed)
-    {
+    let onboarding = state
+        .inner
+        .onboarding_required
+        .load(std::sync::atomic::Ordering::Relaxed);
+    if !settings.require_auth || public || (onboarding && path == "/") {
         return next.run(request).await;
     }
     let headers = request.headers().clone();

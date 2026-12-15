@@ -164,6 +164,10 @@ Object.assign(AdminContent.prototype, {
                     this.parentAlbumSelect.setOptions(options);
                 }
             }
+            if (!this._createAlbumBaselineSet) {
+                this._createAlbumBaselineSet = true;
+                window.unsavedChanges?.markFormClean('admin-create-album');
+            }
         } catch (error) {
             console.error('Error loading albums:', error);
         }
@@ -198,6 +202,7 @@ Object.assign(AdminContent.prototype, {
             if (this.parentAlbumSelect) {
                 this.parentAlbumSelect.setValue('');
             }
+            window.unsavedChanges?.markFormClean('admin-create-album');
 
             // Reload data
             await this.refreshAlbumTree();
@@ -353,9 +358,14 @@ Object.assign(AdminContent.prototype, {
         };
 
         const closeModal = () => {
+            window.clearUnsavedChanges?.('album-rename-modal');
             modal.remove();
             document.removeEventListener('keydown', handleEscape);
         };
+
+        window.setUnsavedChanges?.('album-rename-modal', () => Boolean(
+            modal.isConnected && input.value.trim() !== currentName
+        ));
 
         const confirmRename = async () => {
             const newName = input.value.trim();
@@ -555,9 +565,14 @@ Object.assign(AdminContent.prototype, {
         };
 
         const closeModal = () => {
+            window.clearUnsavedChanges?.('album-parent-modal');
             modal.remove();
             document.removeEventListener('keydown', handleEscape);
         };
+
+        window.setUnsavedChanges?.('album-parent-modal', () => Boolean(
+            modal.isConnected && (selectElement.dataset.value || '') !== String(currentParentId || '')
+        ));
 
         document.getElementById('album-parent-confirm').addEventListener('click', async () => {
             const newParentId = selectElement.dataset.value;

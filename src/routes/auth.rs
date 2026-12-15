@@ -105,24 +105,45 @@ async fn onboarding(
     })
     .await
     .map_err(|error| AppError::Internal(error.to_string()))??;
-    let user = db::create_user(pool, username, &password_hash).await?;
     let mut settings = state.inner.settings.read().await.clone();
     settings.app_name = app_name.to_owned();
     // Personal galleries hold sensitive media: require login once setup has
     // completed. An operator can opt back into public reads in Settings.
     settings.require_auth = true;
-    db::save_settings(pool, &settings).await?;
-    *state.inner.settings.write().await = settings;
-    if state
-        .inner
-        .onboarding_required
-        .compare_exchange(true, false, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(79421001)")
+        .execute(&mut *tx)
+        .await?;
+    let already_onboarded = sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM users)")
+        .fetch_one(&mut *tx)
+        .await?;
+    if already_onboarded {
         return Err(AppError::Conflict(
             "Setup has already been completed".into(),
         ));
     }
+    let user = sqlx::query_as::<_, crate::models::User>(
+        "INSERT INTO users (username, password_hash) VALUES ($1, $2) RETURNING id, username, password_hash, token_version",
+    )
+    .bind(username)
+    .bind(&password_hash)
+    .fetch_one(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO app_settings (id, data, updated_at) VALUES (1, $1, now()) \
+         ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = now()",
+    )
+    .bind(serde_json::to_value(&settings)?)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    *state.inner.settings.write().await = settings;
+    let _ = state.inner.onboarding_required.compare_exchange(
+        true,
+        false,
+        Ordering::SeqCst,
+        Ordering::SeqCst,
+    );
     let token = create_token(&state, &user.username, user.token_version)?;
     let mut response = (
         StatusCode::OK,
@@ -155,7 +176,7 @@ async fn login(
     Json(payload): Json<LoginRequest>,
 ) -> AppResult<Response> {
     let ip = crate::login_limiter::client_ip(Some(&peer), &headers);
-    crate::login_limiter::check(&ip)?;
+    crate::login_limiter::try_attempt(&ip)?;
     let pool = state.pool()?;
     let user = db::find_user_by_username(pool, payload.username.trim()).await?;
     // Always run an Argon2 verification so unknown usernames are not
@@ -165,11 +186,16 @@ async fn login(
         None => dummy_password_hash().to_owned(),
     };
     let password = payload.password.clone();
-    let valid = tokio::task::spawn_blocking(move || verify_password(&password, &encoded))
-        .await
-        .map_err(|error| AppError::Internal(error.to_string()))?;
+    let valid =
+        match tokio::task::spawn_blocking(move || verify_password(&password, &encoded)).await {
+            Ok(valid) => valid,
+            Err(error) => {
+                crate::login_limiter::attempt_failed(&ip);
+                return Err(AppError::Internal(error.to_string()));
+            }
+        };
     let Some(user) = user.filter(|_| valid) else {
-        crate::login_limiter::record_failure(&ip);
+        crate::login_limiter::attempt_failed(&ip);
         return Err(AppError::Unauthorized);
     };
     crate::login_limiter::clear(&ip);
@@ -193,7 +219,20 @@ async fn login(
     Ok(response)
 }
 
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn logout(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Response {
+    // Bump token_version so a copied JWT cannot outlive logout. This signs out
+    // all JWT browser sessions for the account; API keys remain independent.
+    if let Ok(Some(user)) = crate::auth::authenticate(&state, &headers, &uri)
+        .await
+        .map(|auth| auth.user)
+    {
+        if let Some(pool) = state.inner.pool.as_ref() {
+            let _ = sqlx::query("UPDATE users SET token_version = token_version + 1 WHERE id = $1")
+                .bind(user.id)
+                .execute(pool)
+                .await;
+        }
+    }
     let mut response = StatusCode::NO_CONTENT.into_response();
     for cookie in clear_session_cookies(secure_cookies(&state, &headers)) {
         add_set_cookie(&mut response, cookie);
@@ -261,8 +300,14 @@ async fn update_settings(
     Json(update): Json<SettingsUpdate>,
 ) -> AppResult<Json<serde_json::Value>> {
     require_admin(&state, &headers, &uri).await?;
+    let background_updated = update.extra.contains_key("custom_background");
     let mut settings = state.inner.settings.write().await.clone();
     update.apply(&mut settings);
+    crate::custom_background::finalize_settings_update(
+        &state.inner.config.data_dir,
+        &mut settings,
+        background_updated,
+    )?;
     if !matches!(settings.default_order.as_str(), "asc" | "desc") {
         return Err(AppError::BadRequest(
             "default_order must be asc or desc".into(),
@@ -273,6 +318,18 @@ async fn update_settings(
         "rating" | "custom" | "both" | "off"
     ) {
         return Err(AppError::BadRequest("Invalid sidebar filter mode".into()));
+    }
+    if !matches!(settings.language.as_str(), "en" | "ru" | "sv" | "zh-cn") {
+        return Err(AppError::BadRequest("Invalid language".into()));
+    }
+    if settings.theme.is_empty()
+        || settings.theme.len() > 64
+        || !settings
+            .theme
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
+        return Err(AppError::BadRequest("Invalid theme".into()));
     }
     db::save_settings(state.pool()?, &settings).await?;
     *state.inner.settings.write().await = settings.clone();

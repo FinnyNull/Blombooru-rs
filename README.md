@@ -124,12 +124,32 @@ More in [docs/Gallery.md](docs/Gallery.md).
 git clone https://github.com/FinnyNull/Blombooru-rs.git
 cd blombooru-rs
 cp .env.example .env
-# Set POSTGRES_PASSWORD and SECRET_KEY (openssl rand -hex 32)
+# Set POSTGRES_PASSWORD and SECRET_KEY (openssl rand -hex 32);
+# set DATABASE_URL in .env only to use an external PostgreSQL.
+# Existing .env files must add DB_HOST=db and DB_PORT=5432 (the bundled
+# db service address) - compose no longer hard-codes db:5432.
 podman compose up -d --build
 ```
 
 Open <http://localhost:8080>. On first visit, paste the onboarding token printed
 in the logs or stored in `data/setup_token`.
+
+For CUDA AI tagging — including older Pascal cards such as the GTX 1070 —
+layer the GPU override, which builds the self-contained CUDA image and
+passes the host GPU through:
+
+```bash
+podman compose -f compose.yaml -f compose.gpu.yaml up -d --build
+# Docker Compose (Linux, or Windows with WSL2) uses the same two files:
+# docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+```
+
+If you previously ran a Compose install whose data volume was created by an
+image running as root, chown it to the app user once — existing volumes do
+not pick up the image's ownership automatically:
+`docker run --rm -v <project>_data:/data alpine chown -R 10001:10001 /data`
+(same for the media volume), or recreate the volumes. Setting `SECRET_KEY`
+in `.env` also avoids the `secret.key` file entirely.
 
 ### Rootless Podman with Quadlet
 

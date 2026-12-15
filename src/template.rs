@@ -39,6 +39,11 @@ pub async fn render(
     uri: &Uri,
 ) -> AppResult<Html<String>> {
     let settings = state.inner.settings.read().await.clone();
+    let csp_nonce = headers
+        .get("x-csp-nonce")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
     let auth = authenticate(state, headers, uri).await?;
     let is_admin = state.inner.demo_mode || auth.user.is_some();
     let translations = state.inner.translations_arc.clone();
@@ -47,11 +52,16 @@ pub async fn render(
     let require_auth = settings.require_auth;
     let blur = settings.blur_explicit_thumbnails;
     let app_name = settings.app_name.clone();
-    let custom_background = settings
-        .extra
-        .get("custom_background")
-        .cloned()
-        .unwrap_or_else(|| json!({ "enabled": false }));
+    let custom_background = crate::custom_background::sanitize_custom_background(
+        settings
+            .extra
+            .get("custom_background")
+            .unwrap_or(&serde_json::Value::Null),
+    );
+    let custom_background_url = crate::custom_background::custom_background_render_url(
+        &state.inner.config.data_dir,
+        &custom_background,
+    );
     let keybindings = settings
         .extra
         .get("keybindings")
@@ -67,6 +77,7 @@ pub async fn render(
         Value::from(state.inner.static_rev.to_string()),
     );
     context.insert("request_path".into(), Value::from(uri.path().to_owned()));
+    context.insert("csp_nonce".into(), Value::from(csp_nonce));
     context.insert(
         "query_string".into(),
         Value::from(uri.query().unwrap_or("").to_owned()),
@@ -173,6 +184,15 @@ pub async fn render(
     context.insert(
         "custom_background".into(),
         Value::from_function(move || json_value(custom_background.clone())),
+    );
+    context.insert(
+        "custom_background_url".into(),
+        Value::from_function(move || -> Value {
+            match &custom_background_url {
+                Some(url) => Value::from(url.clone()),
+                None => Value::from(()),
+            }
+        }),
     );
     context.insert(
         "is_admin".into(),

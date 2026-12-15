@@ -1,8 +1,24 @@
 # syntax=docker/dockerfile:1
 
+# Self-contained build: compile the Rust binary from source so this image
+# builds from a clean clone on any machine, with no staged prebuilt binary.
+FROM docker.io/library/rust:1-bookworm AS builder
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+COPY migrations ./migrations
+COPY frontend ./frontend
+RUN cargo build --release --locked --bin blombooru-rs
+
 # Slim GPU image: Ubuntu 24.04 plus only the CUDA/cuDNN libraries that ONNX
 # Runtime's CUDA execution provider links against. The host NVIDIA driver is
 # supplied through CDI, so no full CUDA toolkit or cuda-compat package is needed.
+#
+# The ONNX Runtime / cuDNN versions below are pinned for Pascal support:
+# ORT 1.22.0 ships sm_60 cubins, which run on compute-capability 6.x cards
+# (GTX 10-series such as the 1070, CC 6.1), and cuDNN 9.10.2 is the last
+# 9.x line with Pascal kernels. Do not float either to latest without
+# rechecking older-GPU support (verified with cuobjdump --list-elf).
 FROM docker.io/library/ubuntu:24.04 AS runtime
 
 RUN apt-get update \
@@ -15,16 +31,17 @@ RUN apt-get update \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
         cuda-cudart-12-6 cuda-nvrtc-12-6 libcublas-12-6 libcufft-12-6 \
-        libcurand-12-6 libcudnn9-cuda-12 \
+        libcurand-12-6 libcudnn9-cuda-12=9.10.2.21-1 \
     && apt-mark hold libcublas-12-6 libcudnn9-cuda-12 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 appuser \
-    && mkdir -p /app /data /media/original /media/cache /media/thumbnails /media/transcoded /opt/onnxruntime/lib \
+    && mkdir -p /app /app/data /app/media/original /app/media/cache /app/media/thumbnails /app/media/transcoded \
+        /data /media/original /media/cache /media/thumbnails /media/transcoded /opt/onnxruntime/lib \
     && chown -R appuser:appuser /app /data /media
 
 # Official ONNX Runtime GPU native package (includes the CUDA execution provider).
 RUN curl -fsSL \
-        "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.22.1/microsoft.ml.onnxruntime.gpu.linux.1.22.1.nupkg" \
+        "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.linux/1.22.0/microsoft.ml.onnxruntime.gpu.linux.1.22.0.nupkg" \
         -o /tmp/onnxruntime-gpu.nupkg \
     && unzip -q /tmp/onnxruntime-gpu.nupkg 'runtimes/linux-x64/native/*' -d /tmp/onnxruntime-gpu \
     && cp -a /tmp/onnxruntime-gpu/runtimes/linux-x64/native/. /opt/onnxruntime/lib/ \
@@ -35,13 +52,16 @@ RUN curl -fsSL \
     && rm -f /opt/onnxruntime/lib/libonnxruntime_providers_tensorrt.so
 
 WORKDIR /app
-COPY blombooru-rs /app/blombooru-rs
+COPY --from=builder /app/target/release/blombooru-rs /app/blombooru-rs
 COPY frontend /app/frontend
 COPY LICENSE ACKNOWLEDGEMENTS.md /app/
 COPY migrations /app/migrations
 RUN chmod +x /app/blombooru-rs
 
-# Run as uid 0 inside the rootless user namespace so bind mounts stay writable.
+# Default to appuser (uid 10001) like the other images so named volumes
+# initialized from this image stay writable regardless of how the image
+# was built. The homelab quadlet deployment deliberately overrides this
+# with User=0 + UserNS=keep-id so bind-mounted files appear host-owned.
 ENV RUST_LOG=info \
     PORT=8080 \
     DATA_DIR=/data \
@@ -51,4 +71,5 @@ ENV RUST_LOG=info \
     LD_LIBRARY_PATH=/opt/onnxruntime/lib \
     BLOMBOORU_WD_TAGGER_DEVICE=cuda
 EXPOSE 8080
+USER appuser
 CMD ["/app/blombooru-rs"]

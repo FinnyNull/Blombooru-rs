@@ -2,6 +2,7 @@ use crate::error::{AppError, AppResult};
 use crate::state::AppState;
 use regex::Regex;
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -84,18 +85,25 @@ fn save_meta(dir: &Path, meta: &BTreeMap<String, Value>) -> AppResult<()> {
 }
 
 fn slug(value: &str) -> String {
-    let slug = value
+    let base = value
         .to_lowercase()
         .chars()
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
         .collect::<String>()
         .trim_matches('_')
         .to_owned();
-    if slug.is_empty() {
+    let base = if base.is_empty() {
         "theme".into()
     } else {
-        slug
+        base
+    };
+    if base.len() <= 64 {
+        return base;
     }
+    let hash = hex::encode(Sha256::digest(value.as_bytes()));
+    let suffix = format!("_{}", &hash[..8]);
+    let prefix: String = base.chars().take(64 - suffix.len()).collect();
+    format!("{prefix}{suffix}")
 }
 
 pub async fn list(state: &AppState) -> Vec<Value> {
@@ -128,9 +136,21 @@ pub async fn upsert(
     if name.is_empty() {
         return Err(AppError::BadRequest("Theme name is required".into()));
     }
+    let mut meta = load_meta(&dir);
     let id = match id {
         Some(id) => checked_id(id)?.to_owned(),
-        None => slug(name),
+        None => {
+            let base = slug(name);
+            let mut candidate = base.clone();
+            let mut counter = 2u32;
+            while meta.contains_key(&candidate) || dir.join(format!("{candidate}.css")).exists() {
+                let suffix = format!("_{counter}");
+                let prefix: String = base.chars().take(64 - suffix.len()).collect();
+                candidate = format!("{prefix}{suffix}");
+                counter += 1;
+            }
+            candidate
+        }
     };
     let css = match css {
         Some(css) => css.to_owned(),
@@ -142,7 +162,6 @@ pub async fn upsert(
     std::fs::write(&temp, css.as_str())?;
     std::fs::rename(temp, dir.join(format!("{id}.css")))?;
 
-    let mut meta = load_meta(&dir);
     let mut entry = Map::new();
     entry.insert("name".into(), json!(name));
     entry.insert(
@@ -273,7 +292,6 @@ mod exp_props {
         }
 
         #[test]
-        #[ignore = "EXP counterexample: slug has no length cap"]
         fn exp_slug_is_valid_theme_id(name in any::<String>()) {
             let slug = slug(&name);
             prop_assert!(valid_theme_id(&slug), "slug is not a valid theme ID: {slug:?}");
@@ -296,7 +314,6 @@ mod exp_counterexamples {
     }
 
     #[test]
-    #[ignore = "EXP counterexample: slug has no 64-char cap"]
     fn exp_counterexample_slug_length() {
         let name = "a".repeat(65);
         let slug = slug(&name);

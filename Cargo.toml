@@ -52,6 +52,7 @@ url = "2.5"
 uuid = { version = "1.16", features = ["v4", "serde"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 walkdir = "2.5"
+webp = "0.3"
 
 [dev-dependencies]
 proptest = "1"

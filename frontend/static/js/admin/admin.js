@@ -23,6 +23,7 @@ class AdminPanel {
         this.setupEventListeners();
         this.system.loadSettings();
         this.content.loadAITaggerSettings();
+        this.content.loadAITaggerJobs?.();
         this.content.loadNearDuplicateSettings();
         this.content.setupTagManagement();
         this.content.setupAlbumManagement();
@@ -129,6 +130,11 @@ class AdminPanel {
         const regenerateAllBtn = document.getElementById('regenerate-all-thumbnails-btn');
         if (regenerateAllBtn) {
             regenerateAllBtn.addEventListener('click', () => this.content.regenerateAllThumbnails());
+        }
+
+        const buildPreviewCacheBtn = document.getElementById('build-preview-cache-btn');
+        if (buildPreviewCacheBtn) {
+            buildPreviewCacheBtn.addEventListener('click', () => this.content.buildPreviewCache());
         }
 
         // Re-link media button

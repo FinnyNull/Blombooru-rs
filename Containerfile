@@ -17,8 +17,9 @@ RUN apt-get update \
     && ldconfig \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 appuser \
-    && mkdir -p /app/media/original /app/media/thumbnails /app/data \
-    && chown -R appuser:appuser /app
+    && mkdir -p /app/data /app/media/original /app/media/cache /app/media/thumbnails /app/media/transcoded \
+        /data /media/original /media/cache /media/thumbnails /media/transcoded \
+    && chown -R appuser:appuser /app /data /media
 
 COPY --from=builder /app/target/release/blombooru-rs /usr/local/bin/blombooru-rs
 COPY --chown=appuser:appuser frontend /app/frontend

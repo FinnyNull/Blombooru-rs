@@ -346,9 +346,9 @@ async fn production_router_builds_and_ai_routes_require_admin() {
         .unwrap();
     let app2 = crate::build_router(crate::state::AppState::new(config).await.unwrap());
     let response = app2.oneshot(request).await.unwrap();
-    // Endpoint is registered; without a database it reports 404 instead of
-    // falling through to the generic compat handler.
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // On a fresh database the auth gate protects this route until setup is
+    // completed (public/onboarding routes remain reachable).
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -1076,6 +1076,19 @@ async fn postgres_schema_and_media_round_trip() {
     assert_eq!(found.filename, "test.jpg");
 }
 
+#[test]
+fn webp_thumbnail_round_trips() {
+    let image = image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(400, 300, |x, y| {
+        image::Rgba([(x % 256) as u8, (y % 256) as u8, ((x + y) % 256) as u8, 255])
+    }));
+    let bytes = crate::media::encode_webp(&image, 85.0).expect("encode webp");
+    assert_eq!(&bytes[0..4], b"RIFF");
+    assert_eq!(&bytes[8..12], b"WEBP");
+    let decoded =
+        image::load_from_memory_with_format(&bytes, image::ImageFormat::WebP).expect("decode webp");
+    assert_eq!((decoded.width(), decoded.height()), (400, 300));
+}
+
 /// jsonwebtoken 12 requires a process-level crypto provider. Without the
 /// `rust_crypto` feature this panics at the first encode/decode, which breaks
 /// login and session cookies even though every other test passes.
@@ -1109,3 +1122,41 @@ fn jwt_sign_and_verify_round_trip() {
     assert_eq!(data.claims.sub, "admin");
 }
 
+#[test]
+fn ensure_dir_creates_missing_directories() {
+    let base =
+        std::env::temp_dir().join(format!("bb-ensure-dir-{}", uuid::Uuid::new_v4().simple()));
+    let nested = base.join("a/b/c");
+    crate::config::ensure_dir(&nested);
+    assert!(nested.is_dir());
+    // A regular file where a directory is expected must warn, not panic.
+    let file = base.join("afile");
+    std::fs::write(&file, b"x").unwrap();
+    crate::config::ensure_dir(&file);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn generate_secret_is_long_enough_and_varies() {
+    let a = crate::config::generate_secret();
+    let b = crate::config::generate_secret();
+    assert!(a.len() >= 32);
+    assert_ne!(a, b);
+}
+
+#[cfg(unix)]
+#[test]
+fn demo_load_settings_tolerates_unwritable_data_dir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = std::env::temp_dir().join(format!(
+        "bb-demo-settings-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let settings = crate::demo::load_settings(&root).unwrap();
+    assert!(!settings.app_name.is_empty());
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

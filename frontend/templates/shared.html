@@ -43,7 +43,7 @@
 <script defer src="/static/js/components/ai-tag-utils.js?v={{ cache_buster }}"></script>
 <script defer src="/static/js/components/media-viewer-base.js?v={{ cache_buster }}-stars5"></script>
 <script defer src="/static/js/pages/shared.js?v={{ cache_buster }}"></script>
-<script>
+<script nonce="{{ csp_nonce }}">
     document.addEventListener('DOMContentLoaded', () => {
         const shareUuid = '{{ share_uuid }}';
         new SharedViewer(shareUuid);

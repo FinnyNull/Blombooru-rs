@@ -14,6 +14,7 @@ use serde_json::{json, Map, Value};
 use sqlx::{Postgres, QueryBuilder};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
+use std::io::Read;
 
 const MAX_ZIP_ENTRY_BYTES: usize = 64 * 1024 * 1024;
 
@@ -84,9 +85,10 @@ pub async fn fallback(State(state): State<AppState>, request: Request<Body>) -> 
 
     let mutating = !matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS");
     let privileged = path.starts_with("/admin/")
+        || path.starts_with("/booru-config")
         || (mutating
             && (path.starts_with("/tag-implications")
-                || path.starts_with("/booru-config")
+                || path.starts_with("/system/update")
                 || matches!(
                     path.as_str(),
                     "/albums/prune"
@@ -387,6 +389,7 @@ async fn handle(
 
     // ---------- account ----------
     if path == "/admin/update-admin-username" && method == "POST" {
+        crate::auth::require_admin_or_demo(state, headers, uri).await?;
         let username = payload["new_username"]
             .as_str()
             .unwrap_or("")
@@ -423,6 +426,7 @@ async fn handle(
         return Ok(Json(json!({ "new_username": username })).into_response());
     }
     if path == "/admin/update-admin-password" && method == "POST" {
+        crate::auth::require_admin_or_demo(state, headers, uri).await?;
         let password = payload["new_password"].as_str().unwrap_or("");
         if password.len() < 8 || password.len() > 128 {
             return Err(AppError::BadRequest(
@@ -432,7 +436,12 @@ async fn handle(
         if let Some(pool) = state.inner.pool.as_ref() {
             let auth = crate::auth::authenticate(state, headers, uri).await?;
             if let Some(user) = auth.user {
-                let hash = hash_password(password)?;
+                let hash = tokio::task::spawn_blocking({
+                    let password = password.to_owned();
+                    move || hash_password(&password)
+                })
+                .await
+                .map_err(|error| AppError::Internal(error.to_string()))??;
                 sqlx::query(
                     "UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2",
                 )
@@ -540,18 +549,7 @@ async fn handle(
 
     // ---------- booru config ----------
     if path == "/booru-config/" && method == "GET" {
-        let configs = state
-            .inner
-            .settings
-            .read()
-            .await
-            .extra
-            .get("booru_configs")
-            .cloned()
-            .unwrap_or(json!([]));
-        return Ok(Json(configs).into_response());
-    }
-    if path == "/booru-config/" && method == "POST" {
+        require_admin_or_demo(state, headers, uri).await?;
         let mut configs = state
             .inner
             .settings
@@ -561,12 +559,48 @@ async fn handle(
             .get("booru_configs")
             .cloned()
             .unwrap_or(json!([]));
+        if let Some(array) = configs.as_array_mut() {
+            for item in array {
+                if let Some(object) = item.as_object_mut() {
+                    let stored_key = object
+                        .remove("api_key")
+                        .and_then(|value| value.as_str().map(str::to_owned));
+                    let has_key = stored_key.is_some_and(|key| !key.is_empty())
+                        || object
+                            .get("has_api_key")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                    object.insert("has_api_key".into(), json!(has_key));
+                }
+            }
+        }
+        return Ok(Json(configs).into_response());
+    }
+    if path == "/booru-config/" && method == "POST" {
+        require_admin_or_demo(state, headers, uri).await?;
+        let mut configs = state
+            .inner
+            .settings
+            .read()
+            .await
+            .extra
+            .get("booru_configs")
+            .cloned()
+            .unwrap_or(json!([]));
+        let domain = payload["domain"].as_str().unwrap_or("").trim();
+        if domain.is_empty() {
+            return Err(AppError::BadRequest("Domain is required".into()));
+        }
+        let username = payload["username"].as_str().unwrap_or("").trim();
+        let api_key = payload["api_key"].as_str().unwrap_or("").trim();
         let entry = json!({
-            "domain": payload["domain"].as_str().unwrap_or(""),
-            "username": payload["username"].as_str().unwrap_or(""),
-            "has_api_key": payload["api_key"].as_str().is_some_and(|key| !key.is_empty())
+            "domain": domain,
+            "username": username,
+            "api_key": if api_key.is_empty() { Value::Null } else { json!(api_key) },
+            "has_api_key": !api_key.is_empty()
         });
         if let Some(array) = configs.as_array_mut() {
+            array.retain(|item| item["domain"].as_str() != Some(domain));
             array.push(entry);
         }
         set_extra(state, "booru_configs", configs).await?;
@@ -574,6 +608,7 @@ async fn handle(
     }
     if let Some(domain) = path.strip_prefix("/booru-config/") {
         if method == "DELETE" {
+            require_admin_or_demo(state, headers, uri).await?;
             let mut configs = state
                 .inner
                 .settings
@@ -591,6 +626,7 @@ async fn handle(
         }
     }
     if path == "/booru-config/test-proxy" && method == "POST" {
+        require_admin_or_demo(state, headers, uri).await?;
         let url = payload["proxy_url"].as_str().unwrap_or("").trim();
         if url.is_empty() {
             return Ok(Json(json!({
@@ -735,7 +771,7 @@ async fn handle(
             "/admin/generate-missing-thumbnails" => Some(spawn_job(
                 state,
                 "generate_missing_thumbnails",
-                &["regenerate_all_thumbnails"],
+                &["regenerate_all_thumbnails", "preview_cache"],
                 |handle, state| async move {
                     crate::maintenance::thumbnails(&state, false, Some(&handle)).await
                 },
@@ -743,9 +779,17 @@ async fn handle(
             "/admin/regenerate-all-thumbnails" => Some(spawn_job(
                 state,
                 "regenerate_all_thumbnails",
-                &["generate_missing_thumbnails"],
+                &["generate_missing_thumbnails", "preview_cache"],
                 |handle, state| async move {
                     crate::maintenance::thumbnails(&state, true, Some(&handle)).await
+                },
+            )),
+            "/admin/build-preview-cache" => Some(spawn_job(
+                state,
+                "preview_cache",
+                &["regenerate_all_thumbnails", "generate_missing_thumbnails"],
+                |handle, state| async move {
+                    crate::maintenance::preview_cache(&state, Some(&handle)).await
                 },
             )),
             "/admin/relink-media" => Some(spawn_job(
@@ -789,6 +833,7 @@ async fn handle(
                     "result": match job {
                         "generate_missing_thumbnails" => json!({ "orphans_deleted": 0, "generated": 0, "skipped": 0, "failed": 0 }),
                         "regenerate_all_thumbnails" => json!({ "deleted": 0, "generated": 0, "failed": 0 }),
+                        "preview_cache" => json!({ "generated": 0, "skipped": 0, "failed": 0 }),
                         "relink_media" => json!({ "relinked": 0, "unresolved": 0 }),
                         "remove_missing_media" => json!({ "removed": 0, "kept": 0, "failed": 0, "total": 0 }),
                         "prune_albums" => json!({ "count": 0 }),
@@ -1275,6 +1320,7 @@ async fn handle(
         .into_response());
     }
     if path == "/system/update/perform" && method == "POST" {
+        require_admin_or_demo(state, headers, uri).await?;
         return Ok(Json(json!({
             "log": "Automatic updates are not supported for locally built images.",
             "message": "Automatic updates are not supported for locally built images.",
@@ -1386,7 +1432,11 @@ async fn chunk_endpoint(State(state): State<AppState>, request: Request<Body>) -
         }
     }
     let upload_id = upload_id
-        .filter(|id| !id.is_empty() && id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-'))
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 64
+                && id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+        })
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let bytes = match file_bytes {
         Some(bytes) => bytes,
@@ -1513,6 +1563,7 @@ fn add_extracted_file(
 
 async fn extract_archive(state: &AppState, upload_id: &str) -> AppResult<Vec<Value>> {
     if upload_id.is_empty()
+        || upload_id.len() > 64
         || !upload_id
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
@@ -1559,6 +1610,14 @@ async fn extract_archive(state: &AppState, upload_id: &str) -> AppResult<Vec<Val
             let mut entry = archive
                 .by_index(index)
                 .map_err(|error| AppError::BadRequest(format!("Invalid archive entry: {error}")))?;
+            if let Some(mode) = entry.unix_mode() {
+                let file_type = mode & 0o170000;
+                if file_type != 0 && file_type != 0o100000 && file_type != 0o040000 {
+                    return Err(AppError::BadRequest(
+                        "Archive contains unsupported file type".into(),
+                    ));
+                }
+            }
             if entry.is_dir() {
                 continue;
             }
@@ -1588,8 +1647,14 @@ async fn extract_archive(state: &AppState, upload_id: &str) -> AppResult<Vec<Val
         {
             let mut entry = entry
                 .map_err(|error| AppError::BadRequest(format!("Invalid archive entry: {error}")))?;
-            if entry.header().entry_type().is_dir() {
+            let entry_type = entry.header().entry_type();
+            if entry_type.is_dir() {
                 continue;
+            }
+            if !entry_type.is_file() {
+                return Err(AppError::BadRequest(
+                    "Archive contains unsupported file type".into(),
+                ));
             }
             if files.len() >= MAX_ENTRIES {
                 return Err(AppError::BadRequest("Archive has too many files".into()));
@@ -1811,6 +1876,109 @@ async fn import_theme_bundle(state: &AppState, bytes: &Bytes) -> AppResult<Value
     Ok(json!({ "theme": { "id": id, "name": name } }))
 }
 
+/// Resolve the `custom_background` settings block from a full backup:
+/// validate/import an uploaded wallpaper from the archive, or map a legacy
+/// `media_hash` back to a local `media_id`.
+async fn restore_custom_background_settings(
+    state: &AppState,
+    bytes: &Bytes,
+    filtered: &mut serde_json::Map<String, Value>,
+) -> bool {
+    use crate::custom_background::{
+        is_valid_background_filename, sanitize_custom_background,
+        validate_and_import_background_bytes, MAX_WALLPAPER_BYTES,
+    };
+    let Some(raw) = filtered.get("custom_background").cloned() else {
+        return false;
+    };
+    let mut bg = raw.as_object().cloned().unwrap_or_default();
+    let media_hash = bg
+        .remove("media_hash")
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let uploaded_sha256 = bg
+        .remove("uploaded_sha256")
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let uploaded_archive_path = bg
+        .remove("uploaded_archive_path")
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let uploaded_filename = bg
+        .get("uploaded_filename")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let mut file_restored = false;
+    if let Some(filename) = uploaded_filename {
+        let mut restored_name = None;
+        if !is_valid_background_filename(&filename) {
+            tracing::warn!(
+                "Rejected invalid custom_background uploaded_filename in backup: {filename:?}"
+            );
+        } else {
+            let expected_entry = format!("custom_backgrounds/{filename}");
+            if uploaded_archive_path
+                .as_deref()
+                .is_some_and(|path| path != expected_entry)
+            {
+                tracing::warn!(
+                    "Rejected mismatched custom_background archive path in backup: {uploaded_archive_path:?}"
+                );
+            } else if let Some(raw_bytes) = zip_entry(bytes, &expected_entry, MAX_WALLPAPER_BYTES) {
+                match validate_and_import_background_bytes(
+                    &state.inner.config.data_dir,
+                    &raw_bytes,
+                    &filename,
+                    uploaded_sha256.as_deref(),
+                ) {
+                    Ok(name) => {
+                        restored_name = Some(name);
+                        file_restored = true;
+                    }
+                    Err(error) => tracing::warn!(
+                        "Rejected invalid custom background in backup ({expected_entry}): {error}"
+                    ),
+                }
+            } else {
+                tracing::warn!(
+                    "Custom background file missing from backup archive: {expected_entry}"
+                );
+            }
+        }
+        if let Some(name) = restored_name {
+            bg.insert("uploaded_filename".into(), json!(name));
+            bg.insert("media_id".into(), Value::Null);
+        } else {
+            bg.insert("uploaded_filename".into(), Value::Null);
+        }
+    }
+    if !file_restored {
+        bg.insert("uploaded_filename".into(), Value::Null);
+        if let Some(hash) = media_hash {
+            let media_id = if let Some(pool) = state.inner.pool.as_ref() {
+                sqlx::query_scalar::<_, i64>("SELECT id FROM media WHERE hash = $1 LIMIT 1")
+                    .bind(hash)
+                    .fetch_optional(pool)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            bg.insert(
+                "media_id".into(),
+                media_id.map(|id| json!(id)).unwrap_or(Value::Null),
+            );
+        }
+    }
+    let mut sanitized = sanitize_custom_background(&Value::Object(bg));
+    if sanitized["enabled"].as_bool().unwrap_or(false)
+        && sanitized["media_id"].is_null()
+        && sanitized["uploaded_filename"].is_null()
+    {
+        sanitized["enabled"] = json!(false);
+    }
+    filtered.insert("custom_background".into(), sanitized);
+    file_restored
+}
+
 async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value> {
     if !bytes.starts_with(b"PK") {
         return Err(AppError::BadRequest(
@@ -1853,7 +2021,10 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
         tags_stats = import_tags_csv(state, &Bytes::from(csv.into_bytes())).await?;
     }
 
+    let mut custom_bg_file_restored = false;
+    let mut settings_imported = false;
     if let Some(settings) = backup.get("settings").and_then(Value::as_object) {
+        settings_imported = true;
         let mut current = state.inner.settings.read().await.clone();
         // `SettingsUpdate` flattens unknown keys into `extra`, so the secrets
         // and connection settings must be removed before deserializing.
@@ -1867,11 +2038,19 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
         ] {
             filtered.remove(key);
         }
+        // Restore an uploaded standalone wallpaper (or map media_hash -> media_id).
+        custom_bg_file_restored =
+            restore_custom_background_settings(state, bytes, &mut filtered).await;
         if let Ok(update) =
             serde_json::from_value::<crate::settings::SettingsUpdate>(Value::Object(filtered))
         {
             update.apply(&mut current);
         }
+        crate::custom_background::finalize_settings_update(
+            &state.inner.config.data_dir,
+            &mut current,
+            settings.contains_key("custom_background"),
+        )?;
         if state.inner.demo_mode {
             crate::demo::save_settings(&state.inner.config.data_dir, &current)?;
         } else if let Some(pool) = state.inner.pool.as_ref() {
@@ -1897,8 +2076,14 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
             .and_then(|value| value.to_str())
             .unwrap_or("theme")
             .to_owned();
+        const MAX_IMPORTED_CSS_BYTES: u64 = 1024 * 1024;
         let mut css = String::new();
-        std::io::Read::read_to_string(&mut file, &mut css)?;
+        (&mut file)
+            .take(MAX_IMPORTED_CSS_BYTES + 1)
+            .read_to_string(&mut css)?;
+        if css.len() as u64 > MAX_IMPORTED_CSS_BYTES {
+            return Err(AppError::PayloadTooLarge);
+        }
         crate::custom_themes::upsert(
             state,
             Some(&id),
@@ -1928,8 +2113,19 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
             .and_then(|value| value.to_str())
             .unwrap_or("media");
         let target = original.join(filename);
-        let mut output = std::fs::File::create(&target)?;
-        std::io::copy(&mut file, &mut output)?;
+        let max_bytes = state.inner.config.max_upload_mb.saturating_mul(1024 * 1024);
+        let mut output = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|_| AppError::Conflict(format!("Refusing to overwrite {filename}")))?;
+        let mut limited = (&mut file).take(max_bytes + 1);
+        let copied = std::io::copy(&mut limited, &mut output)?;
+        drop(output);
+        if copied > max_bytes {
+            let _ = std::fs::remove_file(&target);
+            return Err(AppError::PayloadTooLarge);
+        }
         media_imported += 1;
     }
 
@@ -1942,7 +2138,11 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
             "tag_implications": { "imported": 0, "skipped": 0 },
             "booru_config": { "imported": 0 },
             "custom_themes": { "imported": themes_imported },
-            "settings": { "imported": backup.get("settings").is_some(), "keys": [] }
+            "settings": {
+                "imported": settings_imported,
+                "keys": backup.get("settings").and_then(Value::as_object).map(|map| map.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
+                "custom_background_file_restored": custom_bg_file_restored
+            }
         }
     }))
 }
@@ -2189,6 +2389,33 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0]["filename"], "sample.png");
         assert!(root.join("media/original/sample.png").exists());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn extract_archive_rejects_tar_links() {
+        let root = std::env::temp_dir().join(format!("blombooru-tarlink-{}", uuid::Uuid::new_v4()));
+        let chunks = root.join("data/uploads/chunks/test-link-upload");
+        std::fs::create_dir_all(&chunks).unwrap();
+        std::fs::create_dir_all(root.join("media/original")).unwrap();
+
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o777);
+        header.set_link_name("outside-target").unwrap();
+        header.set_cksum();
+        let mut builder = tar::Builder::new(Vec::new());
+        builder.append(&header, &[][..]).unwrap();
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        std::fs::write(chunks.join("00000000.part"), encoder.finish().unwrap()).unwrap();
+
+        let state = test_state(&root).await;
+        assert!(extract_archive(&state, "test-link-upload").await.is_err());
+        assert!(!root.join("media/original/outside-target").exists());
 
         std::fs::remove_dir_all(root).unwrap();
     }

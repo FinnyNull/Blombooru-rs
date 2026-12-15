@@ -82,6 +82,18 @@ pub fn api_router() -> Router<AppState> {
             get(|| async { Json(json!({ "first_run": false })) }),
         )
         .route("/admin/settings", get(get_settings).patch(update_settings))
+        .route(
+            "/custom-background/file",
+            get(crate::routes::system::public_custom_background_file),
+        )
+        .route(
+            "/admin/custom-background/upload",
+            post(crate::routes::system::upload_custom_background),
+        )
+        .route(
+            "/admin/custom-background/file",
+            get(crate::routes::system::admin_custom_background_file),
+        )
         .route("/admin/themes", get(themes))
         .route("/admin/languages", get(languages))
         .route("/admin/translations", get(translations))
@@ -405,13 +417,19 @@ async fn update_settings(
     State(state): State<AppState>,
     Json(patch): Json<Value>,
 ) -> AppResult<Json<Value>> {
+    let background_updated = patch.get("custom_background").is_some();
     let mut value = serde_json::to_value(state.inner.settings.read().await.clone())?;
     if let (Some(current), Some(updates)) = (value.as_object_mut(), patch.as_object()) {
         for (key, value) in updates {
             current.insert(key.clone(), value.clone());
         }
     }
-    let settings: Settings = serde_json::from_value(value)?;
+    let mut settings: Settings = serde_json::from_value(value)?;
+    crate::custom_background::finalize_settings_update(
+        &state.inner.config.data_dir,
+        &mut settings,
+        background_updated,
+    )?;
     demo::save_settings(&state.inner.config.data_dir, &settings)?;
     *state.inner.settings.write().await = settings.clone();
     Ok(Json(serde_json::to_value(settings)?))

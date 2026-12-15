@@ -60,7 +60,7 @@ fn default_extra() -> BTreeMap<String, Value> {
             "blacklisted_categories": []
         },
         "custom_background": {
-            "enabled": false, "media_id": null, "blur": 0, "brightness": 100,
+            "enabled": false, "media_id": null, "uploaded_filename": null, "blur": 0, "brightness": 100,
             "saturation": 100, "contrast": 100, "zoom": 100, "size": "cover",
             "position_x": 50, "position_y": 50, "opacity": 30
         },

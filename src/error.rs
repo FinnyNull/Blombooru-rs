@@ -45,6 +45,10 @@ pub enum AppError {
     Json(#[from] serde_json::Error),
     #[error("Authentication error: {0}")]
     PasswordHash(String),
+    /// Error returned by an external AI tagger integration with an explicit
+    /// HTTP status and i18n detail key (upstream returns message_key as detail).
+    #[error("{1}")]
+    External(StatusCode, String),
     #[error("Token error: {0}")]
     Jwt(#[from] jsonwebtoken::errors::Error),
     #[error("Image processing error: {0}")]
@@ -71,6 +75,7 @@ impl AppError {
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::TooManyRequests(_) => StatusCode::TOO_MANY_REQUESTS,
+            Self::External(status, _) => *status,
         }
     }
 

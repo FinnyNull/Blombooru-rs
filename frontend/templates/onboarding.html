@@ -153,7 +153,7 @@
 {% endblock %}
 
 {% block extra_js %}
-<script>
+<script nonce="{{ csp_nonce }}">
     function showError(message) {
         const errorDiv = document.getElementById('error-message');
         errorDiv.textContent = message;
@@ -307,6 +307,7 @@
             const data = await response.json();
 
             if (response.ok) {
+                window.clearUnsavedChanges?.('onboarding');
                 showSuccess(`{{ t('onboarding.setup_complete') }}`);
                 setTimeout(() => {
                     window.location.href = '/';
@@ -337,5 +338,7 @@
     importBackupBtn.addEventListener('click', () => {
         handleOnboardingSubmit(true);
     });
+
+    window.trackUnsavedForm?.('onboarding', '#onboarding-form');
 </script>
 {% endblock %}

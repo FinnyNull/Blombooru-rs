@@ -94,6 +94,12 @@ If you run `blombooru-rs` directly instead of through the container, install
 ONNX Runtime 1.21 or newer and set `ORT_DYLIB_PATH` when necessary. FFmpeg is
 used to extract a frame from videos before prediction.
 
+The GPU image (`Containerfile.gpu`) pins ONNX Runtime 1.22.0 and cuDNN
+9.10.2.21: that combination still runs the CUDA tagger on Pascal cards
+(GTX 10-series, compute capability 6.x), while newer cuDNN releases drop
+Pascal kernels. The host needs a driver new enough for the CUDA 12.6
+runtime libraries (560+).
+
 ## Video support
 
 The binary invokes `ffmpeg` for video probing and thumbnails. Install it with:

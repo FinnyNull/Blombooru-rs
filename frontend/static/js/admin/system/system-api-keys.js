@@ -79,15 +79,20 @@ Object.assign(AdminSystem.prototype, {
             onConfirm: () => {
                 const nameInput = document.getElementById(inputId);
                 const name = nameInput ? nameInput.value.trim() : '';
+                window.clearUnsavedChanges?.('api-key-name-modal');
                 this.generateApiKey(name, selectedPermission);
                 modal.destroy();
             },
             onCancel: () => {
+                window.clearUnsavedChanges?.('api-key-name-modal');
                 modal.destroy();
             }
         });
 
         modal.show();
+        window.setUnsavedChanges?.('api-key-name-modal', () => Boolean(
+            modal.isVisible && document.getElementById(inputId)?.value.trim()
+        ));
 
         // Level selector bindings
         const levelsContainer = document.getElementById('new-api-key-levels');
@@ -176,14 +181,19 @@ Object.assign(AdminSystem.prototype, {
                     </div>
                 </div>
                 <div class="flex-shrink-0">
-                    <button class="btn px-3 py-1 text-[10px] uppercase font-bold tracking-wider cursor-pointer" 
-                        onclick="window.adminPanel.system.manageApiKey(${key.id})">
+                    <button type="button" class="btn px-3 py-1 text-[10px] uppercase font-bold tracking-wider cursor-pointer"
+                        data-manage-api-key="${key.id}">
                         ${window.i18n.t('common.manage')}
                     </button>
                 </div>
             </div>
             `;
         }).join('');
+        listContainer.querySelectorAll('[data-manage-api-key]').forEach(button => {
+            button.addEventListener('click', () => {
+                this.manageApiKey(Number(button.dataset.manageApiKey));
+            });
+        });
     },
 
     manageApiKey(keyId) {
