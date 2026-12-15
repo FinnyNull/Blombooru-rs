@@ -32,7 +32,6 @@ jxl-oxide = { version = "0.12.6", default-features = false, features = ["image"]
 minijinja = { version = "3.1", features = ["serde", "std_collections"] }
 ndarray = "0.17"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic", "api-17", "cuda"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
 quick-xml = "0.42"
 regex = "1.11"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
