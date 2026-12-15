@@ -294,17 +294,17 @@ sed -i "s/^PUID=.*/PUID=$(id -u)/; s/^PGID=.*/PGID=$(id -g)/" .env
 podman compose up -d --build
 ```
 
-The Compose file bind-mounts those exact directories, runs the container as
-`PUID:PGID` with `userns_mode: keep-id`, and uses `:Z` for SELinux labeling.
+The Compose file builds the image with `PUID`/`PGID` (default `1000:1000`)
+and runs the web container as that user, so the named `data` and `media`
+volumes are initialized with matching ownership. It uses `label=disable` so
+SELinux hosts do not block volume access; remove that option if your setup
+requires labeling.
 
-```text
-/srv/blombooru/data → /data
-/srv/blombooru/media → /media
-```
-
-The `:Z` suffix handles SELinux labeling on Fedora/RHEL. Remove it from both
-`compose.yaml` and `run.sh` if your storage or filesystem does not support
-SELinux labels.
+The Compose stack stores its data in named volumes (`<project>_data`,
+`<project>_media`) rather than the `/srv/blombooru` bind mounts used by
+`run.sh` and the Quadlet units. The `:Z` suffix in `run.sh` handles SELinux
+labeling on Fedora/RHEL; remove it if your storage or filesystem does not
+support SELinux labels.
 
 Both use the database-free local gallery mode. Config stays in `data`, while
 images and videos stay in `media`.

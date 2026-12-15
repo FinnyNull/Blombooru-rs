@@ -4,6 +4,17 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Container images now create `appuser` with UID/GID `1000:1000` (the first
+  regular user on most Linux hosts) instead of `10001:10001`. The Compose
+  deployment reads `PUID`/`PGID` from `.env` (default `1000`) for both the
+  image build and the runtime user, so deployments can still choose a
+  different owner. Existing volumes created by older images need a one-time
+  `chown` after upgrading.
+
 ## [0.1.32] - 2026-12-15
 
 ### Changed

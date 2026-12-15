@@ -31,6 +31,12 @@ RUN cargo build --release --locked --bin blombooru-rs
 # 9.x line with Pascal kernels. Do not float either to latest without
 # rechecking older-GPU support (verified with cuobjdump --list-elf).
 FROM docker.io/library/ubuntu:24.04 AS runtime
+# Default to UID/GID 1000 (the first regular user on most Linux hosts).
+# Override with --build-arg PUID=<uid> --build-arg PGID=<gid>.
+ARG PUID=1000
+ARG PGID=1000
+# ubuntu:24.04 ships an "ubuntu" user/group at UID/GID 1000; remove it below
+# when it conflicts with the requested PUID/PGID.
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -45,7 +51,16 @@ RUN apt-get update \
         libcurand-12-6 libcudnn9-cuda-12=9.10.2.21-1 \
     && apt-mark hold libcublas-12-6 libcudnn9-cuda-12 \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10001 appuser \
+    && if getent passwd "${PUID}" >/dev/null 2>&1; then \
+        existing_user="$(getent passwd "${PUID}" | cut -d: -f1)"; \
+        if [ "$existing_user" = "ubuntu" ]; then userdel -r "$existing_user"; fi; \
+    fi \
+    && if getent group "${PGID}" >/dev/null 2>&1; then \
+        existing_group="$(getent group "${PGID}" | cut -d: -f1)"; \
+        if [ "$existing_group" = "ubuntu" ]; then groupdel "$existing_group"; fi; \
+    fi \
+    && groupadd --gid "${PGID}" appuser \
+    && useradd --create-home --uid "${PUID}" --gid appuser appuser \
     && mkdir -p /app /app/data /app/media/original /app/media/cache /app/media/thumbnails /app/media/transcoded \
         /data /media/original /media/cache /media/thumbnails /media/transcoded /opt/onnxruntime/lib \
     && chown -R appuser:appuser /app /data /media
@@ -69,10 +84,11 @@ COPY LICENSE ACKNOWLEDGEMENTS.md /app/
 COPY migrations /app/migrations
 RUN chmod +x /app/blombooru-rs
 
-# Default to appuser (uid 10001) like the other images so named volumes
-# initialized from this image stay writable regardless of how the image
-# was built. The homelab quadlet deployment deliberately overrides this
-# with User=0 + UserNS=keep-id so bind-mounted files appear host-owned.
+# Default to appuser (uid 1000, overridable with --build-arg PUID/PGID) like the
+# other images so named volumes initialized from this image stay writable. The
+# GPU Quadlet template deliberately overrides this with User=0: in rootless
+# Podman that maps container root to the host user, so bind-mounted files stay
+# host-owned.
 ENV RUST_LOG=info \
     PORT=8080 \
     DATA_DIR=/data \

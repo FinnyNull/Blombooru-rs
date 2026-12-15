@@ -142,6 +142,12 @@ cp .env.example .env
 podman compose up -d --build
 ```
 
+The web container runs as UID/GID `1000:1000` by default, matching the first
+regular user on most Linux hosts. To run as a different user, set `PUID` and
+`PGID` in `.env` and rebuild with `--build`; Compose passes them to the image
+build so the data/media directories and named volumes are initialized with that
+ownership.
+
 Open <http://localhost:8080>. On first visit, paste the onboarding token printed
 in the logs or stored in `data/setup_token`.
 
@@ -155,12 +161,14 @@ podman compose -f compose.yaml -f compose.gpu.yaml up -d --build
 # docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
 ```
 
-If you previously ran a Compose install whose data volume was created by an
-image running as root, chown it to the app user once — existing volumes do
-not pick up the image's ownership automatically:
-`docker run --rm -v <project>_data:/data alpine chown -R 10001:10001 /data`
-(same for the media volume), or recreate the volumes. Setting `SECRET_KEY`
-in `.env` also avoids the `secret.key` file entirely.
+If you previously ran a Compose install whose data/media volumes were created
+with different ownership (for example by the old `10001:10001` image, or before
+changing `PUID`/`PGID`), chown them once — existing volumes do not pick up the
+image's ownership automatically:
+`docker run --rm -v <project>_data:/data alpine chown -R 1000:1000 /data`
+(using your `PUID:PGID`, and the same for the media volume), or recreate the
+volumes. Setting `SECRET_KEY` in `.env` also avoids the `secret.key` file
+entirely.
 
 ### Rootless Podman with Quadlet
 
@@ -213,6 +221,7 @@ option; the most common ones:
 | `DATABASE_URL` | PostgreSQL connection string; unset enables local gallery mode |
 | `SECRET_KEY` | JWT signing key, 32+ characters (generated and persisted if empty) |
 | `POSTGRES_PASSWORD` | Database password for the Compose stack |
+| `PUID` / `PGID` | UID/GID the Compose container runs as (default `1000`; rebuild after changing) |
 | `APP_PORT` / `PORT` | Published / listen port (default `8080`) |
 | `HOST` | Bind address; demo mode is forced to loopback |
 | `DATA_DIR`, `MEDIA_DIR` | Persistent data and media roots |

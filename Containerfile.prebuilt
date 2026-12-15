@@ -3,6 +3,10 @@
 # Image for the prebuilt x86_64 glibc binary produced by scripts/build-linux.ps1.
 # No Rust compilation happens here; only runtime dependencies are installed.
 FROM docker.io/library/debian:trixie-slim AS runtime
+# Default to UID/GID 1000 (the first regular user on most Linux hosts).
+# Override with --build-arg PUID=<uid> --build-arg PGID=<gid>.
+ARG PUID=1000
+ARG PGID=1000
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg libheif-examples libonnxruntime1.21 \
     && rt_lib="$(find /usr/lib -name 'libonnxruntime.so*' -print -quit)" \
@@ -10,7 +14,8 @@ RUN apt-get update \
     && ln -s "$rt_lib" /usr/local/lib/libonnxruntime.so.1 \
     && ldconfig \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10001 appuser \
+    && groupadd --gid "${PGID}" appuser \
+    && useradd --create-home --uid "${PUID}" --gid appuser appuser \
     && mkdir -p /app /app/data /app/media/original /app/media/cache /app/media/thumbnails /app/media/transcoded \
         /data /media/original /media/cache /media/thumbnails /media/transcoded \
     && chown -R appuser:appuser /app /data /media
