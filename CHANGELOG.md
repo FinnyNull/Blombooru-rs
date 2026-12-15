@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.32] - 2026-12-15
 
 ### Changed
 
@@ -24,6 +24,9 @@ All notable changes to this project are documented here. The format follows
   current image.
 - Updated `serde` / `serde_json` to 1.0.230 / 1.0.157 and `ecdsa` to 0.17.1 to
   address RustSec advisories; `cargo audit` now reports no vulnerabilities.
+- Updated dependencies: `base64` 0.23.1, `argon2` 0.6.0, `sqlx` 0.9.1,
+  `walkdir` 3.1.0, `chrono` 0.4.46, `tokio` 1.54.2, and
+  `docker/login-action` v4.
 
 ### Added
 
@@ -35,12 +38,27 @@ All notable changes to this project are documented here. The format follows
   multi-frame tagging for videos and animated images.
 - Standalone custom background image uploads with validation, sanitization,
   hardened serving, and backup/restore support.
+- Bulk custom date/source metadata editing and batch date scanning, plus
+  related-media family deduplication and an unsaved-changes leave guard in
+  the admin UI.
+
+### Security
+
+- Hardened onboarding and login rate limiting, added per-request CSP nonces,
+  restricted URL-import proxying to verified media types, fixed booru-config
+  DOM XSS, expanded SSRF blocking, enforced explicit authorization in compat
+  fallback handlers, bounded backup imports, revoked JWTs on logout, masked
+  and redacted API keys, and hardened theme IDs/settings validation.
 
 ### Fixed
 
 - JWT signing and verification no longer panic with `jsonwebtoken` 12; the
   `rust_crypto` provider is now enabled. Login and session cookies on
   `main`/0.1.31 were affected.
+- Deployment fixes: build the GPU image from source, add the compose GPU
+  override and environment-driven DB host/port, tolerate unwritable data and
+  media directories and SELinux volume labels at startup, pre-create both
+  data path layouts for uid 10001, and pin ONNX Runtime 1.22.0/cuDNN 9.10.2.
 
 ## [0.1.31] - 2026-12-07
 
