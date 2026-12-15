@@ -77,21 +77,32 @@ bash bench/run.sh   # reproduce locally with podman
 
 **Media**
 
-- Thumbnails, AVIF thumbnails/variants and one-click AVIF download
+- Lossy WebP thumbnails and gallery preview variants, 1600 px media viewer
+  previews, and an "Add Preview Cache" maintenance action
 - FFmpeg video probing, thumbnails and transcoding
 - JPEG XL, AVIF, WebP, TIFF, GIF and BMP support
 - Editing, deletion, share links and related-media relations
+- Bulk custom date/source metadata editing and batch date scanning
 
 **AI tagging**
 
 - In-process ONNX Runtime inference (PixAI v1.0) — no Python sidecar
 - Model download from Hugging Face, single and batch prediction
 - Streaming progress and optional CUDA execution provider
+- External AI processing via Blombooru Tagger API, Danbooru Autotagger or
+  generic HTTP endpoints, with optional local fallback
+- Custom ONNX model upload with label files, per-model inference settings and
+  a Test Model diagnostics view
+- Persistent background tagging jobs with cancel/resume, review banner and
+  bulk-tagger review mode
+- Multi-frame tagging for videos and animated GIFs with consistency aggregation
 
 **Interface**
 
 - 20 bundled color themes (Catppuccin, Nord, Gruvbox, Dracula, Everforest,
-  Rosé Pine and more)
+  Rosé Pine and more) and custom CSS themes
+- Standalone custom background image upload with fit, blur, opacity and
+  position controls
 - Blombooru Toolkit: infinite scroll, gallery zoom, sticky sidebar, prefetch,
   ZIP download, metadata-only import and copy tools
 - PWA install support and four UI languages (English, Russian, Swedish, Chinese)
@@ -227,6 +238,26 @@ downloaded from Hugging Face at runtime rather than bundled; it is Apache-2.0,
 so check its license before commercial use. CUDA needs the GPU image and an
 NVIDIA GPU exposed to the container.
 
+The AI Tag Predictor panel also supports:
+
+- **External AI Processing** — offload inference over HTTP to the Blombooru
+  Tagger API, a Danbooru Autotagger instance, or a generic multipart/base64
+  JSON endpoint. Includes connection testing, API-key masking and optional
+  fallback to the local model.
+- **Custom ONNX models** — upload one `.onnx` model, one label file
+  (`.csv`, `.json`, or `.txt`) and optional `config.json`/external weights.
+  Per-model preprocessing and inference parameters can be adjusted in the
+  Advanced panel, and **Test Model** previews tags without leaving the admin
+  panel.
+- **Background Tagging Jobs** — long bulk runs can continue in the background
+  with persistent progress, cancel/resume, a completion banner and a review
+  view that applies predicted tags.
+- **Multi-Frame Tagging** — sample multiple frames from videos and animated
+  images, with configurable maximum frames and minimum frame consistency.
+
+Open **Admin → System** to upload or create custom CSS themes and upload a
+standalone background image without creating a post first.
+
 ## Project layout
 
 ```text
@@ -249,9 +280,9 @@ cargo test
 cargo build --release
 ```
 
-The suite has 134 tests (`cargo test`): 123 run by default, including a
+The suite has 157 tests (`cargo test`): 148 run by default, including a
 PostgreSQL integration test that exercises the migrations and queries against
-a real database. The 11 ignored tests are documented property-test
+a real database. The 9 ignored tests are documented property-test
 counterexamples plus one benchmark.
 
 See [CHANGELOG.md](CHANGELOG.md) for release notes.
