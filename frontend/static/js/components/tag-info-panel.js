@@ -78,6 +78,7 @@ class TagInfoPanel {
     }
 
     destroy() {
+        window.clearUnsavedChanges?.(`tag-info-panel-${this.tag?.id}`);
         this.autocompletes.forEach(ac => {
             if (ac && typeof ac.destroy === 'function') {
                 ac.destroy();
@@ -96,6 +97,14 @@ class TagInfoPanel {
             this._renderImpliedBySection();
             this._renderImpliesSection();
             this._renderAliasSectionAdmin();
+            window.setUnsavedChanges?.(`tag-info-panel-${this.tag?.id}`, () => {
+                if (!this.detailsEl || !this.detailsEl.isConnected) return false;
+                for (const el of this.detailsEl.querySelectorAll('input[type="text"], [contenteditable="true"]')) {
+                    const text = el.tagName === 'INPUT' ? el.value : (el.textContent || '');
+                    if (text.trim().length > 0) return true;
+                }
+                return false;
+            });
         } else {
             this._renderRelatedSection();
             this._renderImpliedBySection();
@@ -159,8 +168,9 @@ class TagInfoPanel {
                 const itemSpan = document.createElement('span');
                 itemSpan.className = 'inline-flex items-center gap-1 min-w-0';
                 const cat = TagInfoPanel.safeCategory(rel.category);
+                const tagIdAttr = rel.id != null ? ` data-tag-id="${escapeHtml(String(rel.id))}"` : '';
                 itemSpan.innerHTML = `
-                    <a href="/?q=${encodeURIComponent(rel.name)}" class="tag ${cat} tag-text text-xs px-2 py-0.5 hover:opacity-80 transition-opacity" data-tag-rating="${rel.rating || 'none'}">${escapeHtml(rel.name)}</a>
+                    <a href="/?q=${encodeURIComponent(rel.name)}" class="tag ${cat} tag-text text-xs px-2 py-0.5 hover:opacity-80 transition-opacity"${tagIdAttr} data-tag-rating="${rel.rating || 'none'}">${escapeHtml(rel.name)}</a>
                     <span class="text-secondary text-[11px] font-mono whitespace-nowrap">(${escapeHtml(String(rel.count))}/${escapeHtml(String(rel.cooccurrence))})</span>
                 `;
                 itemsContainer.appendChild(itemSpan);
@@ -258,6 +268,7 @@ class TagInfoPanel {
                 const tagEl = document.createElement('a');
                 tagEl.href = `/?q=${encodeURIComponent(t.name)}`;
                 tagEl.className = `tag ${TagInfoPanel.safeCategory(t.category)} tag-text text-xs px-2 py-0.5 hover:opacity-80 transition-opacity`;
+                if (t.id != null) tagEl.dataset.tagId = t.id;
                 tagEl.dataset.tagRating = t.rating || 'none';
                 tagEl.textContent = t.name;
                 itemsContainer.appendChild(tagEl);
@@ -359,6 +370,7 @@ class TagInfoPanel {
         const createChip = ({ implicationId, tag: impTag, totalImpliedCount, isSoleRule, imp }) => {
             const chip = document.createElement('span');
             const cat = TagInfoPanel.safeCategory(impTag.category);
+            if (impTag.id != null) chip.dataset.tagId = impTag.id;
             chip.dataset.tagRating = impTag.rating || 'none';
 
             if (!isAdmin) {

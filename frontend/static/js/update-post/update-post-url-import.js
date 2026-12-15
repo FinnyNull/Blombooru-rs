@@ -20,6 +20,11 @@ class UpdatePostUrlImport extends UpdatePostModalBase {
         this._isApplying = false;
     }
 
+    hide() {
+        window.clearUnsavedChanges?.('update-post-url');
+        super.hide();
+    }
+
     build(onBack) {
         this.hide();
         this._fetchedPost = null;
@@ -95,6 +100,15 @@ class UpdatePostUrlImport extends UpdatePostModalBase {
         q('#upm-url-apply').addEventListener('click', () => this._applyFromUrl());
 
         this._registerEscapeHandler(() => this._onBack());
+        const initialUrl = (q('#upm-url-input')?.value || '').trim();
+        window.setUnsavedChanges?.('update-post-url', () => Boolean(
+            this._modal && (
+                this._fetchedPost ||
+                this._isFetching ||
+                this._isApplying ||
+                ((q('#upm-url-input')?.value || '').trim() !== initialUrl)
+            )
+        ));
 
         if (this._staged) {
             const item = this._staged.item;
@@ -231,9 +245,10 @@ class UpdatePostUrlImport extends UpdatePostModalBase {
 
     _renderDropdownTag(tag, colorClass) {
         const tagRating = tag.rating || 'none';
+        const tagIdAttr = tag.id != null ? ` data-tag-id="${escapeHtml(String(tag.id))}"` : '';
         return `
-            <div class="custom-select booru-tag-select inline-block align-middle" data-value="${tag.category}" data-tag="${escapeHtml(tag.name)}" data-tag-rating="${tagRating}">
-                <div class="custom-select-trigger tag-text tag ${colorClass} cursor-pointer select-none" data-tag-rating="${tagRating}" style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+            <div class="custom-select booru-tag-select inline-block align-middle" data-value="${tag.category}" data-tag="${escapeHtml(tag.name)}"${tagIdAttr} data-tag-rating="${tagRating}">
+                <div class="custom-select-trigger tag-text tag ${colorClass} cursor-pointer select-none"${tagIdAttr} data-tag-rating="${tagRating}" style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
                     <span class="text-xs">${escapeHtml(tag.name)}</span>
                     <span class="custom-select-value" style="display: none;"></span>
                     ${window.Icons.chevronDown({ size: 10, class: 'custom-select-arrow flex-shrink-0 transition-transform duration-200', style: 'display: block;' })}
@@ -294,15 +309,13 @@ class UpdatePostUrlImport extends UpdatePostModalBase {
         let previewHtml = '';
         if (post.is_video && !post.preview_url) {
             previewHtml = `<div class="w-32 h-32 surface border relative overflow-hidden" style="background-image: linear-gradient(90deg, var(--surface) 0%, color-mix(in srgb, var(--surface-light), var(--surface) 40%) 50%, var(--surface) 100%); background-size: 200% 100%; animation: skeleton-wave 2s infinite linear;" id="upm-thumb-wrap">
-                    <video src="${previewImgUrl}" class="w-full h-full object-contain cursor-pointer opacity-0 transition-opacity duration-300" muted
-                        onloadeddata="this.style.opacity='1'; this.closest('#upm-thumb-wrap').style.animation='none'; this.closest('#upm-thumb-wrap').style.backgroundImage='none';"
-                        onerror="this.style.display='none'; this.closest('#upm-thumb-wrap').style.animation='none'; this.closest('#upm-thumb-wrap').style.backgroundImage='none';"></video>
+                    <video src="${escapeAttr(previewImgUrl)}" class="w-full h-full object-contain cursor-pointer opacity-0 transition-opacity duration-300" muted
+                        data-preview-media="video"></video>
                </div>`;
         } else {
             previewHtml = `<div class="w-32 h-32 surface border relative overflow-hidden" style="background-image: linear-gradient(90deg, var(--surface) 0%, color-mix(in srgb, var(--surface-light), var(--surface) 40%) 50%, var(--surface) 100%); background-size: 200% 100%; animation: skeleton-wave 2s infinite linear;" id="upm-thumb-wrap">
-                    <img src="${previewImgUrl}" alt="Preview" class="w-full h-full object-contain cursor-pointer opacity-0 transition-opacity duration-300"
-                        onload="this.style.opacity='1'; this.closest('#upm-thumb-wrap').style.animation='none'; this.closest('#upm-thumb-wrap').style.backgroundImage='none';"
-                        onerror="this.style.display='none'; this.closest('#upm-thumb-wrap').style.animation='none'; this.closest('#upm-thumb-wrap').style.backgroundImage='none';">
+                    <img src="${escapeAttr(previewImgUrl)}" alt="Preview" class="w-full h-full object-contain cursor-pointer opacity-0 transition-opacity duration-300"
+                        data-preview-media="image">
                </div>`;
         }
 

@@ -73,7 +73,7 @@ class AdminContent {
             startUrl: '/api/admin/generate-missing-thumbnails?background=true',
             statusUrl: '/api/admin/maintenance/status/generate_missing_thumbnails',
             buttonId: 'generate-missing-thumbnails-btn',
-            disableButtonIds: ['regenerate-all-thumbnails-btn'],
+            disableButtonIds: ['regenerate-all-thumbnails-btn', 'build-preview-cache-btn'],
             statusDivId: 'thumbnail-regen-status',
             resultDivId: 'thumbnail-regen-result',
             processingButtonText: () => window.i18n.t('admin.media_management.maintenance.thumbnails.generating'),
@@ -99,7 +99,7 @@ class AdminContent {
             startUrl: '/api/admin/regenerate-all-thumbnails?background=true',
             statusUrl: '/api/admin/maintenance/status/regenerate_all_thumbnails',
             buttonId: 'regenerate-all-thumbnails-btn',
-            disableButtonIds: ['generate-missing-thumbnails-btn'],
+            disableButtonIds: ['generate-missing-thumbnails-btn', 'build-preview-cache-btn'],
             statusDivId: 'thumbnail-regen-status',
             resultDivId: 'thumbnail-regen-result',
             processingButtonText: () => window.i18n.t('admin.media_management.maintenance.thumbnails.generating'),
@@ -113,6 +113,31 @@ class AdminContent {
                 const message = window.i18n.t('admin.media_management.maintenance.thumbnails.done_all', {
                     deleted: result.deleted || 0,
                     generated: result.generated || 0,
+                    failed: result.failed || 0,
+                });
+                return { message, type: 'success' };
+            },
+        });
+
+        runner.register('preview_cache', {
+            startUrl: '/api/admin/build-preview-cache?background=true',
+            statusUrl: '/api/admin/maintenance/status/preview_cache',
+            buttonId: 'build-preview-cache-btn',
+            disableButtonIds: ['generate-missing-thumbnails-btn', 'regenerate-all-thumbnails-btn'],
+            statusDivId: 'preview-cache-status',
+            resultDivId: 'preview-cache-result',
+            processingButtonText: () => window.i18n.t('admin.media_management.maintenance.preview_cache.building'),
+            progressLabel: () => window.i18n.t('admin.media_management.maintenance.preview_cache.building'),
+            progressStats: (status) => [
+                [window.i18n.t('admin.maintenance.generated'), status.generated || 0],
+                [window.i18n.t('admin.maintenance.skipped'), status.skipped || 0],
+                [window.i18n.t('admin.maintenance.failed'), status.failed || 0],
+            ],
+            onComplete: (status) => {
+                const result = status.result || status;
+                const message = window.i18n.t('admin.media_management.maintenance.preview_cache.done', {
+                    generated: result.generated || 0,
+                    skipped: result.skipped || 0,
                     failed: result.failed || 0,
                 });
                 return { message, type: 'success' };
@@ -472,6 +497,12 @@ class AdminContent {
     async generateMissingThumbnails() {
         if (window.maintenanceJobRunner) {
             await window.maintenanceJobRunner.start('generate_missing_thumbnails');
+        }
+    }
+
+    async buildPreviewCache() {
+        if (window.maintenanceJobRunner) {
+            await window.maintenanceJobRunner.start('preview_cache');
         }
     }
 

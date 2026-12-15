@@ -12,6 +12,7 @@ class BooruConfigManager {
 
         if (this.form) {
             this.form.addEventListener('submit', (e) => this.handleSubmit(e));
+            window.trackUnsavedForm?.('admin-booru-config', this.form);
         }
 
         this.loadConfigs();
@@ -54,12 +55,17 @@ class BooruConfigManager {
                     ${config.has_api_key ? `<span class="text-success">${window.i18n.t('admin.settings.booru_config.has_key')}</span>` : `<span class="text-secondary">${window.i18n.t('common.none')}</span>`}
                 </td>
                 <td class="p-2 text-xs text-right">
-                    <button class="text-danger hover:text-danger transition-colors cursor-pointer" onclick="window.booruConfigManager.deleteConfig('${config.domain}')">
+                    <button type="button" data-booru-delete="${escapeAttr(config.domain)}" class="text-danger hover:text-danger transition-colors cursor-pointer">
                         ${window.Icons.trash({ size: 14 })}
                     </button>
                 </td>
             </tr>
         `).join('');
+        this.tableBody.querySelectorAll('[data-booru-delete]').forEach(button => {
+            button.addEventListener('click', () => {
+                this.deleteConfig(button.dataset.booruDelete);
+            });
+        });
     }
 
     async handleSubmit(e) {
@@ -96,6 +102,7 @@ class BooruConfigManager {
             domainInput.value = '';
             usernameInput.value = '';
             apiKeyInput.value = '';
+            window.unsavedChanges?.markFormClean('admin-booru-config');
 
             this.loadConfigs();
         } catch (e) {

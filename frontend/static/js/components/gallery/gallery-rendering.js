@@ -141,8 +141,9 @@ Object.assign(BaseGallery.prototype, {
         items.forEach(item => {
             if (item.tags && Array.isArray(item.tags)) {
                 item.tags.forEach(tag => {
-                    const currentCount = this.tagCounts.get(tag.name) || { count: 0, category: tag.category };
+                    const currentCount = this.tagCounts.get(tag.name) || { id: tag.id, count: 0, category: tag.category };
                     this.tagCounts.set(tag.name, {
+                        id: tag.id != null ? tag.id : currentCount.id,
                         count: currentCount.count + 1,
                         category: tag.category
                     });
@@ -166,7 +167,7 @@ Object.assign(BaseGallery.prototype, {
                     // Object format: [{name, count/post_count, category}, ...]
                     sortedTags = tags.map(t => [
                         t.name,
-                        { count: t.count || t.post_count || 0, category: t.category || 'general' }
+                        { id: t.id, count: t.count || t.post_count || 0, category: t.category || 'general' }
                     ]);
                 }
             } else {
@@ -196,9 +197,11 @@ Object.assign(BaseGallery.prototype, {
             params.set('q', newQuery);
             params.delete('page');
 
+            const tagIdAttr = data.id != null ? ` data-tag-id="${escapeHtml(String(data.id))}"` : '';
+
             return `
                 <div class="${isInQuery ? 'popular-tag-item opacity-50' : 'popular-tag-item'}">
-                    <a href="/?${params.toString()}" class="popular-tag-name tag ${data.category || 'general'} tag-text" 
+                    <a href="/?${params.toString()}" class="popular-tag-name tag ${data.category || 'general'} tag-text"${tagIdAttr}
                        ${isInQuery ? 'style="pointer-events: none;"' : ''}>
                         ${escapeHtml(tagName)}
                         <span class="popular-tag-count">${data.count}</span>
@@ -277,7 +280,7 @@ Object.assign(BaseGallery.prototype, {
                 return `
                             <div class="relative overflow-hidden w-full h-full aspect-square ${isExplicit ? 'album-thumb-blur' : ''}">
                                 <img src="${escapeAttr(thumb)}" class="absolute inset-0 w-full h-full object-cover" loading="lazy" 
-                                    onerror="this.src='/static/images/no-thumbnail.png'">
+                                    data-img-fallback="/static/images/no-thumbnail.png">
                             </div>
                             `;
             }).join('')}
@@ -289,7 +292,7 @@ Object.assign(BaseGallery.prototype, {
             thumbnailHTML = `
                 <div class="relative aspect-square overflow-hidden w-full ${isExplicit ? 'album-thumb-blur' : ''}">
                     <img src="${escapeAttr(thumbnails[0])}" class="absolute inset-0 w-full h-full object-cover" loading="lazy" 
-                        onerror="this.src='/static/images/no-thumbnail.png'">
+                        data-img-fallback="/static/images/no-thumbnail.png">
                 </div>
             `;
         } else {
@@ -407,15 +410,9 @@ Object.assign(BaseGallery.prototype, {
             }
         };
 
-        let triedJpegFallback = false;
         img.onerror = () => {
-            // Thumbnails are AVIF now; older browsers get a rendered JPEG
-            // variant instead of a broken tile.
-            if (!triedJpegFallback && img.src.includes('/api/media/')) {
-                triedJpegFallback = true;
-                img.src = `/api/media/${media.id}/thumbnail?format=jpeg&size=400${media.hash ? '&v=' + media.hash : ''}`;
-                return;
-            }
+            // Thumbnails are WebP; browsers that cannot decode them get the
+            // placeholder instead of a rasterised fallback.
             img.classList.add('loaded');
             positionGalleryOverlays(item);
             img.src = '/static/images/no-thumbnail.png';

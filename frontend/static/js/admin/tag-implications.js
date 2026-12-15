@@ -106,6 +106,7 @@ class TagImplicationManager {
     init() {
         this.registerMaintenanceJobs();
         this.form.addEventListener('submit', (e) => this.handleSubmit(e));
+        window.trackUnsavedForm?.('admin-tag-implications', this.form);
 
         if (this.cancelBtn) {
             this.cancelBtn.addEventListener('click', () => this.resetForm());
@@ -312,17 +313,31 @@ class TagImplicationManager {
                 <td class="p-2 text-xs font-mono break-all">${this._buildTargetDisplay(imp)}</td>
                 <td class="p-2 text-xs font-mono break-all">${imp.implied_tags.map(t => escapeHtml(t.name)).join(' ')}</td>
                 <td class="p-2 text-xs text-right whitespace-nowrap">
-                    <button class="text-primary hover:text-primary transition-colors mr-2 cursor-pointer" title="${window.i18n.t('common.edit')}"
-                        onclick="window.tagImplicationManager.editImplication(${imp.id}, '${escapeAttr(this._buildTargetRaw(imp))}', '${escapeAttr(imp.implied_tags.map(t => t.name).join(' '))}')">
+                    <button type="button" class="text-primary hover:text-primary transition-colors mr-2 cursor-pointer" title="${window.i18n.t('common.edit')}"
+                        data-implication-edit="${imp.id}" data-edit-target="${escapeAttr(this._buildTargetRaw(imp))}" data-edit-implied="${escapeAttr(imp.implied_tags.map(t => t.name).join(' '))}">
                         ${window.Icons.edit({ size: 14 })}
                     </button>
-                    <button class="text-danger hover:text-danger transition-colors cursor-pointer" title="${window.i18n.t('common.delete')}"
-                        onclick="window.tagImplicationManager.deleteImplication(${imp.id})">
+                    <button type="button" class="text-danger hover:text-danger transition-colors cursor-pointer" title="${window.i18n.t('common.delete')}"
+                        data-implication-delete="${imp.id}">
                         ${window.Icons.trash({ size: 14 })}
                     </button>
                 </td>
             </tr>
         `).join('');
+        this.tableBody.querySelectorAll('[data-implication-edit]').forEach(button => {
+            button.addEventListener('click', () => {
+                this.editImplication(
+                    Number(button.dataset.implicationEdit),
+                    button.dataset.editTarget || '',
+                    button.dataset.editImplied || ''
+                );
+            });
+        });
+        this.tableBody.querySelectorAll('[data-implication-delete]').forEach(button => {
+            button.addEventListener('click', () => {
+                this.deleteImplication(Number(button.dataset.implicationDelete));
+            });
+        });
     }
 
     editImplication(id, targetTags, impliedTags) {
@@ -339,6 +354,7 @@ class TagImplicationManager {
             setTimeout(() => this.tagInputHelper.validateAndStyleTags(this.impliedInput), 100);
         }
         if (this.cancelBtn) this.cancelBtn.style.display = 'inline-block';
+        window.unsavedChanges?.markFormClean('admin-tag-implications');
         this.form.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
@@ -347,6 +363,7 @@ class TagImplicationManager {
         if (this.targetInput) this.targetInput.textContent = '';
         if (this.impliedInput) this.impliedInput.textContent = '';
         if (this.cancelBtn) this.cancelBtn.style.display = 'none';
+        window.unsavedChanges?.markFormClean('admin-tag-implications');
     }
 
     async handleSubmit(e) {

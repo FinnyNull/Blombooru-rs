@@ -42,6 +42,9 @@ Object.assign(AdminContent.prototype, {
             },
             invertLogic: true
         });
+        window.setUnsavedChanges?.('admin-add-tags', () => Boolean(
+            this.app.tagInputHelper.getPlainTextFromDiv(tagsInput).trim()
+        ));
     },
 
     async addNewTags() {
@@ -289,6 +292,7 @@ Object.assign(AdminContent.prototype, {
                 body: JSON.stringify({ auto_apply_ai_tags: enabled })
             });
 
+            window.unsavedChanges?.markFormClean('admin-auto-ai-tags');
             app.showNotification(window.i18n.t('notifications.admin.auto_apply_ai_tags_saved') || window.i18n.t('notifications.admin.settings_updated'), 'success');
         } catch (error) {
             app.showNotification(error.message, 'error', window.i18n.t('notifications.admin.error_saving_settings'));
@@ -315,6 +319,7 @@ Object.assign(AdminContent.prototype, {
                 body: JSON.stringify({ media_type_tags: mediaTypeTags })
             });
 
+            window.unsavedChanges?.markFormClean('admin-media-type-tags');
             app.showNotification(window.i18n.t('notifications.admin.media_type_tags_saved') || window.i18n.t('notifications.admin.settings_updated'), 'success');
         } catch (error) {
             app.showNotification(error.message, 'error', window.i18n.t('notifications.admin.error_saving_settings'));
@@ -461,12 +466,13 @@ Object.assign(AdminContent.prototype, {
                 }
 
                 const tagRatingVal = tag.rating || 'none';
+                const tagIdAttr = tag.id != null ? ` data-tag-id="${escapeHtml(String(tag.id))}"` : '';
                 const ratingBadgeHtml = (typeof TagRating !== 'undefined')
                     ? TagRating.renderBadge(tagRatingVal)
                     : `<span class="tag rating-${tagRatingVal} tag-text uppercase text-[10px] font-bold tracking-wider px-2 py-0.5 select-none">${tagRatingVal}</span>`;
 
                 return `
-                <div class="bg px-2 py-1.5 ${i === arr.length - 1 ? '' : 'border-b'} flex flex-wrap items-center gap-2" data-tag-rating="${tagRatingVal}">
+                <div class="bg px-2 py-1.5 ${i === arr.length - 1 ? '' : 'border-b'} flex flex-wrap items-center gap-2"${tagIdAttr} data-tag-rating="${tagRatingVal}">
                     <div class="flex items-center gap-2 min-w-0">
                         <button class="manage-tag-btn flex-shrink-0 flex items-center justify-center w-7 h-7 bg-primary primary-text hover:bg-primary border-primary hover:border-primary transition-colors cursor-pointer"
                             data-tag-id="${tag.id}"
@@ -476,7 +482,7 @@ Object.assign(AdminContent.prototype, {
                             title="${window.i18n.t('admin.tags_management.manage_tag')}">
                             ${window.Icons.tagMenu({ size: 14 })}
                         </button>
-                        <a href="/?q=${encodeURIComponent(tag.name)}" class="tag ${tag.category} tag-text overflow-hidden whitespace-nowrap text-ellipsis" data-tag-rating="${tagRatingVal}">${escapeHtml(tag.name)}</a>
+                        <a href="/?q=${encodeURIComponent(tag.name)}" class="tag ${tag.category} tag-text overflow-hidden whitespace-nowrap text-ellipsis"${tagIdAttr} data-tag-rating="${tagRatingVal}">${escapeHtml(tag.name)}</a>
                     </div>
                     <div class="flex justify-between items-center gap-2 flex-1">
                         <span class="text-xs text-secondary">(${tag.post_count})</span>

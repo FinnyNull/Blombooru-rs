@@ -159,7 +159,7 @@ class BulkRatingModal extends BulkTagModalBase {
                         <img src="/api/media/${item.mediaId}/thumbnail?v=${encodeURIComponent(item.hash || '')}" 
                              alt="" 
                              class="w-16 h-16 sm:w-20 sm:h-20 object-cover shrink-0 item-thumbnail cursor-pointer"
-                             onerror="this.src='/static/images/no-thumbnail.png'">
+                             data-img-fallback="/static/images/no-thumbnail.png">
                         
                         <!-- Mobile: Info next to thumbnail -->
                         <div class="flex-1 sm:hidden min-w-0">

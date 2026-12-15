@@ -320,7 +320,7 @@ class UploadQueueGrid {
                 <div class="relative w-full aspect-square bg overflow-hidden flex items-center justify-center">
                     ${thumbUrl ? `
                         <img src="${thumbUrl}" alt="Thumbnail" class="w-full h-full object-cover select-none"
-                            onerror="this.style.display='none'; if (this.nextElementSibling) this.nextElementSibling.style.display='flex';">
+                            data-error-hide-next>
                         <div class="hidden w-full h-full items-center justify-center text-[10px] text-secondary">
                             ${window.i18n.t('common.none')}
                         </div>
@@ -333,7 +333,7 @@ class UploadQueueGrid {
                     ${nearDuplicateBadge}
 
                     <!-- Selection Checkbox (Top-left) -->
-                    <div class="absolute top-1 left-1 z-10" onclick="event.stopPropagation();">
+                    <div class="absolute top-1 left-1 z-10" data-stop-propagation>
                         <input type="checkbox" class="thumb-checkbox w-3.5 h-3.5 accent-primary cursor-pointer" data-id="${item.item_id}" ${isSelected ? 'checked' : ''}>
                     </div>
                 </div>
@@ -474,6 +474,11 @@ class UploadQueueGrid {
         card.addEventListener('dblclick', () => {
             this.openFullscreen(item);
         });
+
+        const stopPropagationTarget = card.querySelector('[data-stop-propagation]');
+        if (stopPropagationTarget) {
+            stopPropagationTarget.addEventListener('click', (e) => e.stopPropagation());
+        }
 
         // Checkbox click: toggle selection
         const checkbox = card.querySelector('.thumb-checkbox');

@@ -1,5 +1,5 @@
 use super::{
-    preprocess::{load_media_image, prepare_image, validate_scores},
+    custom_models, model_config, model_config::ModelInferenceConfig, preprocess::load_media_image,
     should_unload, DownloadTask, PredictRequest, PredictedTag, RuntimeInner, TagBlacklist, TagData,
     MODEL_NAME,
 };
@@ -20,8 +20,7 @@ static CUDA_AVAILABLE: OnceLock<bool> = OnceLock::new();
 static DEVICE_INFO: OnceLock<Value> = OnceLock::new();
 
 fn release_runtime(runtime: &mut RuntimeState) {
-    runtime.session = None;
-    runtime.labels = None;
+    runtime.loaded = None;
     runtime.last_used = None;
     // Return pages freed by dropping the ONNX session to the OS.
     // glibc-specific; other platforms rely on the allocator's own release.
@@ -31,10 +30,18 @@ fn release_runtime(runtime: &mut RuntimeState) {
     };
 }
 
+pub struct LoadedModel {
+    pub model_name: String,
+    pub session: Session,
+    pub labels: TagData,
+    pub input_name: String,
+    pub output_names: Vec<String>,
+    pub config: ModelInferenceConfig,
+}
+
 #[derive(Default)]
 pub struct RuntimeState {
-    session: Option<Session>,
-    labels: Option<TagData>,
+    loaded: Option<LoadedModel>,
     last_used: Option<Instant>,
 }
 
@@ -59,6 +66,14 @@ impl AiTaggerState {
         }
     }
 
+    pub fn data_dir(&self) -> PathBuf {
+        self.inner
+            .models_dir
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.inner.models_dir.clone())
+    }
+
     pub fn is_downloaded(&self) -> bool {
         self.inner.is_downloaded()
     }
@@ -71,7 +86,7 @@ impl AiTaggerState {
         self.inner.model_dir()
     }
 
-    pub fn is_loaded(&self) -> bool {
+    pub fn loaded_model_name(&self) -> Option<String> {
         let mut runtime = self
             .inner
             .runtime
@@ -80,7 +95,10 @@ impl AiTaggerState {
         if runtime.last_used.is_some_and(should_unload) {
             release_runtime(&mut runtime);
         }
-        runtime.session.is_some()
+        runtime
+            .loaded
+            .as_ref()
+            .map(|model| model.model_name.clone())
     }
 
     pub fn unload(&self) {
@@ -98,7 +116,9 @@ impl AiTaggerState {
                 "Cannot delete a model while it is downloading".into(),
             ));
         }
-        self.unload();
+        if self.loaded_model_name().as_deref() == Some(MODEL_NAME) {
+            self.unload();
+        }
         let path = self.model_dir();
         if path.exists() {
             std::fs::remove_dir_all(path)?;
@@ -108,34 +128,84 @@ impl AiTaggerState {
         Ok(())
     }
 
+    /// Preload the built-in pixai model (startup hook).
     pub async fn ensure_loaded(&self) -> AppResult<()> {
-        if self.is_loaded() {
-            return Ok(());
+        self.ensure_loaded_named(MODEL_NAME, &ModelInferenceConfig::pixai_default())
+            .await
+    }
+
+    pub async fn ensure_loaded_named(
+        &self,
+        model_name: &str,
+        config: &ModelInferenceConfig,
+    ) -> AppResult<()> {
+        if let Some(loaded) = self.loaded_model_name() {
+            if loaded == model_name {
+                // Reuse the session; update the effective config for preprocessing.
+                let mut runtime = self
+                    .inner
+                    .runtime
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                if let Some(model) = runtime.loaded.as_mut() {
+                    model.config = config.clone();
+                    runtime.last_used = Some(Instant::now());
+                }
+                return Ok(());
+            }
         }
         let state = self.clone();
-        tokio::task::spawn_blocking(move || state.load_blocking())
+        let model_name = model_name.to_string();
+        let config = config.clone();
+        tokio::task::spawn_blocking(move || state.load_blocking(&model_name, &config))
             .await
             .map_err(|error| AppError::Internal(error.to_string()))?
     }
 
-    fn load_blocking(&self) -> AppResult<()> {
+    fn load_blocking(&self, model_name: &str, config: &ModelInferenceConfig) -> AppResult<()> {
         let mut runtime = self
             .inner
             .runtime
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        if runtime.session.is_some() {
-            runtime.last_used = Some(Instant::now());
-            return Ok(());
+        if let Some(loaded) = runtime.loaded.as_mut() {
+            if loaded.model_name == model_name {
+                loaded.config = config.clone();
+                runtime.last_used = Some(Instant::now());
+                return Ok(());
+            }
         }
-        if !self.is_downloaded() {
-            return Err(AppError::NotFound);
-        }
+        release_runtime(&mut runtime);
 
-        let config_path = self.model_dir().join("config.json");
-        let config: Value = serde_json::from_slice(&std::fs::read(config_path)?)?;
-        let labels = TagData::from_config(&config)?;
-        let model_path = self.model_dir().join("model.onnx");
+        let (model_path, label_path, pixai_config) = if model_name == MODEL_NAME {
+            if !self.is_downloaded() {
+                return Err(AppError::NotFound);
+            }
+            (
+                self.model_dir().join("model.onnx"),
+                Some(self.model_dir().join("config.json")),
+                true,
+            )
+        } else if custom_models::is_custom_model_id(model_name) {
+            let (model_path, label_path) = custom_models::model_paths(&self.data_dir(), model_name)
+                .map_err(AppError::Internal)?;
+            (model_path, Some(label_path), false)
+        } else {
+            return Err(AppError::BadRequest(format!(
+                "Unknown AI tagger model: {model_name}"
+            )));
+        };
+
+        let labels = if pixai_config {
+            let config_text = std::fs::read(label_path.as_ref().unwrap())?;
+            let config_value: Value = serde_json::from_slice(&config_text)?;
+            TagData::from_config(&config_value)?
+        } else {
+            custom_models::parse_label_file(label_path.as_ref().unwrap())
+                .map_err(AppError::BadRequest)?
+                .0
+        };
+
         let environment = ort_environment()?;
         let threads = std::thread::available_parallelism()
             .map(|value| value.get())
@@ -152,9 +222,32 @@ impl AiTaggerState {
         let session = builder
             .commit_from_file(model_path)
             .map_err(|error| AppError::Internal(format!("Failed to load ONNX model: {error}")))?;
-
-        runtime.session = Some(session);
-        runtime.labels = Some(labels);
+        let input_name = if pixai_config {
+            "pixel_values".to_string()
+        } else {
+            session
+                .inputs()
+                .first()
+                .map(|input| input.name().to_string())
+                .unwrap_or_else(|| "pixel_values".into())
+        };
+        let output_names: Vec<String> = if pixai_config {
+            vec!["probs".to_string()]
+        } else {
+            session
+                .outputs()
+                .iter()
+                .map(|output| output.name().to_string())
+                .collect()
+        };
+        runtime.loaded = Some(LoadedModel {
+            model_name: model_name.to_string(),
+            session,
+            labels,
+            input_name,
+            output_names,
+            config: config.clone(),
+        });
         runtime.last_used = Some(Instant::now());
         Ok(())
     }
@@ -164,12 +257,32 @@ impl AiTaggerState {
         path: PathBuf,
         request: PredictRequest,
         blacklist: TagBlacklist,
+        model_name: String,
+        config: ModelInferenceConfig,
     ) -> AppResult<Vec<PredictedTag>> {
-        self.ensure_loaded().await?;
+        let (tags, _, _) = self
+            .predict_one_with_raw(path, request, blacklist, model_name, config)
+            .await?;
+        Ok(tags)
+    }
+
+    /// Run prediction and also return the top raw tags (for the Test Model UI).
+    /// Returns `(filtered_tags, top_raw_tags, resolved_activation)`.
+    pub async fn predict_one_with_raw(
+        &self,
+        path: PathBuf,
+        request: PredictRequest,
+        blacklist: TagBlacklist,
+        model_name: String,
+        config: ModelInferenceConfig,
+    ) -> AppResult<(Vec<PredictedTag>, Vec<PredictedTag>, String)> {
+        self.ensure_loaded_named(&model_name, &config).await?;
         let state = self.clone();
-        tokio::task::spawn_blocking(move || state.predict_blocking(&path, &request, &blacklist))
-            .await
-            .map_err(|error| AppError::Internal(error.to_string()))?
+        tokio::task::spawn_blocking(move || {
+            state.predict_blocking(&path, &request, &blacklist, &model_name, &config)
+        })
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))?
     }
 
     fn predict_blocking(
@@ -177,43 +290,110 @@ impl AiTaggerState {
         path: &Path,
         request: &PredictRequest,
         blacklist: &TagBlacklist,
-    ) -> AppResult<Vec<PredictedTag>> {
+        model_name: &str,
+        config: &ModelInferenceConfig,
+    ) -> AppResult<(Vec<PredictedTag>, Vec<PredictedTag>, String)> {
         let image = load_media_image(path)?;
-        let input = prepare_image(image)?;
-        let tensor = Tensor::<f32>::from_array(input)
+        self.predict_dynamic_blocking(image, request, blacklist, model_name, config)
+    }
+
+    pub fn predict_dynamic_blocking(
+        &self,
+        image: image::DynamicImage,
+        request: &PredictRequest,
+        blacklist: &TagBlacklist,
+        model_name: &str,
+        config: &ModelInferenceConfig,
+    ) -> AppResult<(Vec<PredictedTag>, Vec<PredictedTag>, String)> {
+        let tensor_data = model_config::prepare_tensor_with_config(&image, config);
+        let tensor = Tensor::<f32>::from_array(tensor_data)
             .map_err(|error| AppError::Internal(error.to_string()))?;
         let mut runtime = self
             .inner
             .runtime
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let scores: Vec<f32> = {
-            let session = runtime
-                .session
+        let (raw_scores, labels_snapshot, output_name, resolved_activation) = {
+            let loaded = runtime
+                .loaded
                 .as_mut()
                 .ok_or_else(|| AppError::Internal("AI model is not loaded".into()))?;
-            let outputs = session
-                .run(ort::inputs!["pixel_values" => tensor])
+            if loaded.model_name != model_name {
+                return Err(AppError::Internal(
+                    "AI model changed while predicting".into(),
+                ));
+            }
+            let input_name = loaded.input_name.clone();
+            let output_name = loaded
+                .output_names
+                .get(config.output_index as usize)
+                .cloned()
+                .or_else(|| loaded.output_names.first().cloned())
+                .unwrap_or_else(|| "probs".into());
+            let outputs = loaded
+                .session
+                .run(ort::inputs![input_name.as_str() => tensor])
                 .map_err(|error| AppError::Internal(format!("ONNX inference failed: {error}")))?;
-            let output = outputs
-                .get("probs")
-                .ok_or_else(|| AppError::Internal("ONNX model returned no probs output".into()))?;
-            output
+            let output = if outputs.contains_key(output_name.as_str()) {
+                &outputs[output_name.as_str()]
+            } else {
+                &outputs[0]
+            };
+            let raw: Vec<f32> = output
                 .try_extract_array::<f32>()
                 .map_err(|error| AppError::Internal(error.to_string()))?
                 .iter()
                 .copied()
-                .collect()
+                .collect();
+            let expected = loaded.labels.num_labels();
+            if raw.len() < expected {
+                return Err(AppError::Internal(format!(
+                    "Model returned {} scores, expected at least {expected}",
+                    raw.len()
+                )));
+            }
+            let (processed, resolved) = model_config::apply_output_postprocessing(
+                &raw,
+                &config.output_activation,
+                config.temperature,
+            );
+            (processed, loaded.labels.clone(), output_name, resolved)
         };
-        validate_scores(&scores)?;
-        // The nocturna pixai-tagger ONNX export already includes sigmoid in
-        // the graph and returns probabilities, so scores are used as-is.
         runtime.last_used = Some(Instant::now());
-        let labels = runtime
-            .labels
-            .as_ref()
-            .ok_or_else(|| AppError::Internal("AI labels are not loaded".into()))?;
-        Ok(labels.extract(&scores, request, blacklist))
+        let _ = output_name;
+        let _ = &labels_snapshot;
+        let tags = labels_snapshot.extract(&raw_scores, request, blacklist);
+        // Top raw tags (before thresholds) for diagnostics in the Test Model UI.
+        let mut raw_tags: Vec<PredictedTag> = labels_snapshot
+            .names
+            .iter()
+            .enumerate()
+            .filter_map(|(index, name)| {
+                let score = *raw_scores.get(index)?;
+                if !score.is_finite() || name.is_empty() {
+                    return None;
+                }
+                let category = labels_snapshot
+                    .categories
+                    .iter()
+                    .find(|(_, indices)| indices.contains(&index))
+                    .map(|(category, _)| category.clone())
+                    .unwrap_or_else(|| "general".into());
+                Some(PredictedTag {
+                    name: name.clone(),
+                    category,
+                    confidence: score,
+                    rating: "none".into(),
+                })
+            })
+            .collect();
+        raw_tags.sort_by(|a, b| {
+            b.confidence
+                .total_cmp(&a.confidence)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        raw_tags.truncate(20);
+        Ok((tags, raw_tags, resolved_activation))
     }
 }
 
@@ -304,9 +484,8 @@ pub fn runtime_error() -> Option<String> {
     ort_environment().err().map(|error| error.to_string())
 }
 
-fn ort_environment() -> AppResult<Arc<Environment>> {
-    static ENVIRONMENT: OnceLock<Result<Arc<Environment>, String>> = OnceLock::new();
-    ENVIRONMENT
+pub(crate) fn ort_environment() -> AppResult<Arc<Environment>> {
+    ORT_ENVIRONMENT
         .get_or_init(|| {
             let path = std::env::var("ORT_DYLIB_PATH").ok().or_else(|| {
                 if cfg!(target_os = "linux") {
@@ -339,6 +518,8 @@ fn ort_environment() -> AppResult<Arc<Environment>> {
         .clone()
         .map_err(AppError::Internal)
 }
+
+static ORT_ENVIRONMENT: OnceLock<Result<Arc<Environment>, String>> = OnceLock::new();
 
 pub fn start_download(state: &AiTaggerState) -> Option<DownloadTask> {
     let mut downloads = state

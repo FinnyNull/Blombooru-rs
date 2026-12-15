@@ -14,7 +14,9 @@ class BulkWDTaggerModal extends BulkTagModalBase {
             characterThreshold: 0.85,
             hideRatingTags: true,
             characterTagsFirst: true,
-            modelName: 'wd-eva02-large-tagger-v3'
+            modelName: 'pixai-tagger-v1.0',
+            externalEnabled: false,
+            externalProvider: 'blombooru_tagger'
         };
 
         this.useStreaming = true;
@@ -26,7 +28,39 @@ class BulkWDTaggerModal extends BulkTagModalBase {
         this.totalCount = 0;
         this.processedCount = 0;
         this.isScanningComplete = false;
+        this.activeStreamId = null;
+        this.reviewingJobId = null;
+        this.isMovingToBackground = false;
+        this.completedFallbackResults = [];
         this.init();
+    }
+
+    getFooterLeftHTML() {
+        const prefix = this.options.classPrefix;
+        return `
+            <button type="button" class="${prefix}-background flex-1 sm:flex-none min-h-[48px] sm:min-h-[36px] px-5 py-3 sm:py-2 btn text-sm font-medium cursor-pointer" style="display: none;">
+                ${window.i18n.t('common.run_in_background')}
+            </button>
+        `;
+    }
+
+    setupAdditionalEventListeners() {
+        const prefix = this.options.classPrefix;
+        const bgBtn = this.modalElement?.querySelector(`.${prefix}-background`);
+        if (bgBtn) {
+            bgBtn.addEventListener('click', () => this.moveToBackground());
+        }
+    }
+
+    setBackgroundButtonVisible(visible) {
+        const prefix = this.options.classPrefix;
+        const bgBtn = this.modalElement?.querySelector(`.${prefix}-background`);
+        if (!bgBtn) return;
+        bgBtn.style.display = visible ? 'block' : 'none';
+        if (visible) {
+            bgBtn.disabled = false;
+            bgBtn.textContent = window.i18n.t('common.run_in_background');
+        }
     }
 
     getStates() {
@@ -138,9 +172,14 @@ class BulkWDTaggerModal extends BulkTagModalBase {
         this.processedCount = 0;
         this.totalCount = 0;
         this.isScanningComplete = false;
+        this.activeStreamId = null;
+        this.reviewingJobId = null;
+        this.isMovingToBackground = false;
+        this.completedFallbackResults = [];
         const prefix = this.options.classPrefix;
         const progressCounter = this.modalElement?.querySelector(`.${prefix}-progress-counter`);
         if (progressCounter) progressCounter.style.display = 'none';
+        this.setBackgroundButtonVisible(false);
     }
 
     async show(selectedItems) {
@@ -163,14 +202,16 @@ class BulkWDTaggerModal extends BulkTagModalBase {
 
         await this.loadAdminSettings();
 
-        const downloadModal = new ModelDownloadModal({
-            onCancel: () => this.cancel()
-        });
+        if (!this.settings.externalEnabled) {
+            const downloadModal = new ModelDownloadModal({
+                onCancel: () => this.cancel()
+            });
 
-        const isReady = await downloadModal.ensureModelReady(this.settings.modelName);
-        if (this.isCancelled || !isReady) {
-            this.cancel();
-            return this;
+            const isReady = await downloadModal.ensureModelReady(this.settings.modelName);
+            if (this.isCancelled || !isReady) {
+                this.cancel();
+                return this;
+            }
         }
 
         // Model is ready, now display the bulk modal
@@ -180,9 +221,183 @@ class BulkWDTaggerModal extends BulkTagModalBase {
         document.documentElement.style.overflow = 'hidden';
 
         this.showState('loading');
+        this.setBackgroundButtonVisible(true);
         await this.fetchTags();
 
         return this;
+    }
+
+    async moveToBackground() {
+        if (this.isMovingToBackground || this.isScanningComplete || this.reviewingJobId) return;
+        const prefix = this.options.classPrefix;
+        const bgBtn = this.modalElement?.querySelector(`.${prefix}-background`);
+        this.isMovingToBackground = true;
+        if (bgBtn) {
+            bgBtn.disabled = true;
+            bgBtn.textContent = window.i18n.t('common.processing');
+        }
+        try {
+            this.isCancelled = true;
+            if (this.abortController) {
+                this.abortController.abort();
+                this.abortController = null;
+            }
+            const response = await fetch('/api/ai-tagger/jobs', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    media_ids: Array.from(this.selectedItems),
+                    general_threshold: this.settings.generalThreshold,
+                    character_threshold: this.settings.characterThreshold,
+                    hide_rating_tags: this.settings.hideRatingTags,
+                    character_tags_first: this.settings.characterTagsFirst,
+                    model_name: this.settings.modelName
+                })
+            });
+            if (!response.ok) {
+                const err = await response.json().catch(() => ({}));
+                const detail = typeof err.detail === 'string' ? window.i18n.t(err.detail) : null;
+                throw new Error(detail || window.i18n.t('notifications.error_occurred'));
+            }
+            this.setBackgroundButtonVisible(false);
+            this.hide();
+            window.dispatchEvent(new CustomEvent('aiTaggerJobsUpdated'));
+            app.showNotification(window.i18n.t('bulk_modal.wd_tagger.moved_to_background'), 'info');
+        } catch (e) {
+            console.error('Failed to move tagging job to background:', e);
+            this.isMovingToBackground = false;
+            this.isCancelled = false;
+            if (bgBtn) {
+                bgBtn.disabled = false;
+                bgBtn.textContent = window.i18n.t('common.run_in_background');
+            }
+            app.showNotification(e.message || window.i18n.t('notifications.error_occurred'), 'error');
+        }
+    }
+
+    async reviewJob(jobId) {
+        if (!this.modalElement) this.init();
+        this.reset();
+        this.reviewingJobId = jobId;
+        this.isCancelled = false;
+        this.abortController = new AbortController();
+        this.modalElement.style.display = 'flex';
+        this.isVisible = true;
+        document.body.style.overflow = 'hidden';
+        document.documentElement.style.overflow = 'hidden';
+        this.setBackgroundButtonVisible(false);
+        this.showState('loading');
+        this.updateProgress(0, 1, window.i18n.t('common.loading'), '');
+
+        try {
+            const res = await this.fetchWithAbort(`/api/ai-tagger/jobs/${encodeURIComponent(jobId)}/results`);
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                const detail = typeof err.detail === 'string' ? window.i18n.t(err.detail) : null;
+                throw new Error(detail || window.i18n.t('notifications.error_occurred'));
+            }
+            const data = await res.json();
+            if (this.isCancelled) return this;
+            const job = data.job || {};
+            const snap = job.settings_snapshot || {};
+            if (snap.general_threshold != null) this.settings.generalThreshold = snap.general_threshold;
+            if (snap.character_threshold != null) this.settings.characterThreshold = snap.character_threshold;
+            if (snap.hide_rating_tags != null) this.settings.hideRatingTags = snap.hide_rating_tags;
+            if (snap.character_tags_first != null) this.settings.characterTagsFirst = snap.character_tags_first;
+            if (snap.model_name) this.settings.modelName = snap.model_name;
+
+            this.totalCount = job.total || 0;
+            this.processedCount = job.processed || 0;
+            this.failedMediaIds = new Set((data.failed_ids || []).map(String));
+            this.isScanningComplete = true;
+
+            const predictedEntries = data.results || [];
+            const predictedIds = [];
+            const predictedMap = new Map();
+            for (const entry of predictedEntries) {
+                const mid = entry.media_id;
+                if (mid != null && Array.isArray(entry.tags) && entry.tags.length > 0) {
+                    predictedIds.push(mid);
+                    predictedMap.set(mid, entry.tags);
+                }
+            }
+            if (predictedIds.length === 0) {
+                this.showState('empty');
+                return this;
+            }
+            const liveMedia = await this.fetchMediaInChunks(predictedIds, {
+                chunkSize: 50,
+                concurrency: 3,
+                projection: 'tags_only',
+                statusText: window.i18n.t('bulk_modal.progress.fetching_media'),
+                phaseText: window.i18n.t('bulk_modal.progress.items_fetched')
+            });
+            if (this.isCancelled) return this;
+            if (!liveMedia || liveMedia.length === 0) {
+                this.showState('empty');
+                return this;
+            }
+            const resolveChunkSize = 50;
+            let resolvedCount = 0;
+            this.updateProgress(0, liveMedia.length, window.i18n.t('bulk_modal.progress.validating_tags'), window.i18n.t('bulk_modal.progress.items_fetched'));
+            for (let i = 0; i < liveMedia.length; i += resolveChunkSize) {
+                if (this.isCancelled) return this;
+                const chunk = liveMedia.slice(i, i + resolveChunkSize);
+                const payload = chunk.map(mediaData => ({
+                    id: mediaData.id,
+                    current_tags: (mediaData.tags || []).map(t => (typeof t === 'object' && t !== null ? t.name : t)),
+                    new_tags: (predictedMap.get(mediaData.id) || []).map(t => (typeof t === 'object' && t !== null ? t.name : t).replace(/ /g, '_'))
+                }));
+                const resolvedResults = await this.resolveCombinedTagsBatch(payload);
+                if (this.isCancelled) return this;
+                for (const mediaData of chunk) {
+                    const resolved = resolvedResults[mediaData.id] || resolvedResults[String(mediaData.id)];
+                    if (!resolved || !resolved.added_tags || resolved.added_tags.length === 0) continue;
+                    const predictedTags = (predictedMap.get(mediaData.id) || []).map(t => (typeof t === 'object' && t !== null ? t.name : t).replace(/ /g, '_'));
+                    const item = this.initItemImplicationState({
+                        mediaId: mediaData.id,
+                        currentTags: resolved.current_tags || [],
+                        predictedTags,
+                        newTags: resolved.new_tags || [],
+                        prefilledTags: resolved.added_tags || [],
+                        filename: mediaData.filename || window.i18n.t('bulk_modal.ai_tags.default_media_name', { id: mediaData.id })
+                    }, mediaData.tags || [], resolved.implied_by || {});
+                    this.itemsData.push(item);
+                }
+                resolvedCount += chunk.length;
+                this.updateProgress(resolvedCount, liveMedia.length, window.i18n.t('bulk_modal.progress.validating_tags'), window.i18n.t('bulk_modal.progress.items_fetched'));
+            }
+            if (this.isCancelled) return this;
+            if (this.itemsData.length === 0) {
+                this.showState('empty');
+                return this;
+            }
+            this.renderItems();
+            this.updateProgressCounters(this.processedCount, this.totalCount, null, true);
+            this.showState('content');
+            this.showSaveButton();
+        } catch (e) {
+            if (e.name === 'AbortError' || this.isCancelled) return this;
+            console.error('Error loading background job results:', e);
+            this.showError(e.message || window.i18n.t('notifications.error_occurred'));
+        }
+        return this;
+    }
+
+    async saveTags() {
+        const jobId = this.reviewingJobId;
+        this.setBackgroundButtonVisible(false);
+        const result = await super.saveTags();
+        if (jobId && result && result.errorCount === 0) {
+            this.reviewingJobId = null;
+            try {
+                await fetch(`/api/ai-tagger/jobs/${encodeURIComponent(jobId)}`, { method: 'DELETE' });
+            } catch (e) {
+                console.error('Error deleting applied background job:', e);
+            }
+            window.dispatchEvent(new CustomEvent('aiTaggerJobsUpdated'));
+        }
+        return result;
     }
 
     async loadAdminSettings() {
@@ -192,7 +407,16 @@ class BulkWDTaggerModal extends BulkTagModalBase {
                 const data = await res.json();
                 if (data.general_threshold != null) this.settings.generalThreshold = data.general_threshold;
                 if (data.character_threshold != null) this.settings.characterThreshold = data.character_threshold;
-                if (data.model_name) this.settings.modelName = data.model_name;
+                const ext = data.external || {};
+                this.settings.externalEnabled = Boolean(ext.enabled);
+                this.settings.externalProvider = ext.provider || 'blombooru_tagger';
+                if (this.settings.externalEnabled) {
+                    this.settings.modelName = ext.provider === 'blombooru_tagger'
+                        ? (ext.model_name || '')
+                        : (ext.provider || 'generic');
+                } else if (data.model_name) {
+                    this.settings.modelName = data.model_name;
+                }
             }
         } catch (e) {
             // Non-fatal, keep current defaults

@@ -66,6 +66,23 @@ class BulkTagModalBase {
     init() {
         this.createModal();
         this.setupEventListeners();
+        window.setUnsavedChanges?.(`bulk-modal-${this.options.id}`, () => this.hasUnsavedChanges());
+    }
+
+    hasUnsavedChanges() {
+        if (!this.isVisible) return false;
+        for (const item of (this.itemsData || [])) {
+            const tags = this.getEffectiveItemTags(item);
+            const currentTags = item.currentTags || [];
+            const currentSet = new Set(currentTags.map(t => (typeof t === 'string' ? t : '').toLowerCase().trim()).filter(Boolean));
+            const newSet = new Set(tags.map(t => (typeof t === 'string' ? t : '').toLowerCase().trim()).filter(Boolean));
+            if (currentSet.size !== newSet.size ||
+                [...newSet].some(t => !currentSet.has(t)) ||
+                [...currentSet].some(t => !newSet.has(t))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     createModal() {
@@ -706,9 +723,6 @@ class BulkTagModalBase {
             });
         }
 
-        window.addEventListener('beforeunload', () => {
-            if (this.isVisible) this.handleUnload();
-        });
         window.addEventListener('pagehide', () => {
             if (this.isVisible) this.handleUnload();
         });
@@ -1198,7 +1212,7 @@ class BulkTagModalBase {
                         <img src="/api/media/${item.mediaId}/thumbnail?v=${encodeURIComponent(item.hash || '')}" 
                              alt="" 
                              class="w-16 h-16 sm:w-20 sm:h-20 object-cover flex-shrink-0 item-thumbnail cursor-pointer"
-                             onerror="this.src='/static/images/no-thumbnail.png'">
+                             data-img-fallback="/static/images/no-thumbnail.png">
                         
                         <!-- Mobile: Info next to thumbnail -->
                         <div class="flex-1 sm:hidden min-w-0 pr-8">
@@ -1342,12 +1356,14 @@ class BulkTagModalBase {
             if (successCount > 0) app.showNotification(window.i18n.t('bulk_modal.notifications.updated_success', { count: successCount }), 'success');
             if (errorCount > 0) app.showNotification(window.i18n.t('bulk_modal.notifications.updated_failed', { count: errorCount }), 'error');
         }
+        return { successCount, errorCount };
     }
 
     // ==================== Cleanup ====================
 
     destroy() {
         this.cancel();
+        window.clearUnsavedChanges?.(`bulk-modal-${this.options.id}`);
         if (this._escapeHandler) {
             document.removeEventListener('keydown', this._escapeHandler);
         }

@@ -42,22 +42,32 @@ pub fn client_ip(peer: Option<&SocketAddr>, headers: &HeaderMap) -> String {
         .map(|address| address.ip().to_string())
         .unwrap_or_else(|| "unknown".into());
     let trusted = std::env::var("BLOMBOORU_TRUSTED_PROXIES").unwrap_or_default();
-    let is_trusted = trusted
+    let trusted_entries = trusted
         .split(',')
         .map(str::trim)
         .filter(|entry| !entry.is_empty())
+        .collect::<Vec<_>>();
+    let is_trusted = trusted_entries
+        .iter()
         .any(|entry| proxy_matches(entry, &direct));
     if is_trusted {
-        if let Some(forwarded) = headers
+        if let Some(forwarded_header) = headers
             .get("x-forwarded-for")
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(',').next())
         {
-            let forwarded = forwarded.trim();
-            // Only trust values that are actually addresses: arbitrary strings
-            // would otherwise become unbounded limiter keys.
-            if forwarded.parse::<std::net::IpAddr>().is_ok() {
-                return forwarded.to_owned();
+            // Walk the chain from the trusted proxy side (right to left); the
+            // first address that is not itself a trusted proxy is the client.
+            for candidate in forwarded_header.rsplit(',').map(str::trim) {
+                let Ok(ip) = candidate.parse::<std::net::IpAddr>() else {
+                    return direct;
+                };
+                let normalized = ip.to_string();
+                if !trusted_entries
+                    .iter()
+                    .any(|entry| proxy_matches(entry, &normalized))
+                {
+                    return normalized;
+                }
             }
         }
     }
@@ -89,7 +99,10 @@ fn proxy_matches(entry: &str, ip: &str) -> bool {
     u32::from(base) & mask == u32::from(address) & mask
 }
 
-pub fn check(ip: &str) -> AppResult<()> {
+/// Reserve one verification attempt before the expensive password check runs.
+/// This prevents a burst of parallel requests from all passing `check` before
+/// any failure is recorded.
+pub fn try_attempt(ip: &str) -> AppResult<()> {
     let Ok(mut state) = limiter().lock() else {
         return Ok(());
     };
@@ -101,21 +114,28 @@ pub fn check(ip: &str) -> AppResult<()> {
             "Too many failed login attempts. Try again in {minutes} minute(s)."
         )));
     }
+    let count = state.attempts.get(ip).map(|(count, _)| *count).unwrap_or(0);
+    if count >= MAX_ATTEMPTS {
+        state
+            .bans
+            .insert(ip.to_owned(), now + Duration::minutes(BAN_MINUTES));
+        return Err(AppError::TooManyRequests(format!(
+            "Too many failed login attempts. Try again in {BAN_MINUTES} minute(s)."
+        )));
+    }
+    state.attempts.insert(ip.to_owned(), (count + 1, now));
     Ok(())
 }
 
-pub fn record_failure(ip: &str) {
+/// Mark a reserved attempt as failed, banning the address once the threshold
+/// is reached. The attempt was already counted by `try_attempt`.
+pub fn attempt_failed(ip: &str) {
     let Ok(mut state) = limiter().lock() else {
         return;
     };
     let now = Utc::now();
     cleanup(&mut state, now);
-    let count = state
-        .attempts
-        .get(ip)
-        .map(|(count, _)| *count + 1)
-        .unwrap_or(1);
-    state.attempts.insert(ip.to_owned(), (count, now));
+    let count = state.attempts.get(ip).map(|(count, _)| *count).unwrap_or(0);
     if count >= MAX_ATTEMPTS {
         state
             .bans
@@ -147,12 +167,23 @@ mod tests {
     fn five_failures_ban_the_ip_and_success_clears_it() {
         let ip = format!("test-{}", uuid::Uuid::new_v4());
         for _ in 0..MAX_ATTEMPTS {
-            assert!(check(&ip).is_ok());
-            record_failure(&ip);
+            assert!(try_attempt(&ip).is_ok());
+            attempt_failed(&ip);
         }
-        assert!(check(&ip).is_err());
+        assert!(try_attempt(&ip).is_err());
         clear(&ip);
-        assert!(check(&ip).is_ok());
+        assert!(try_attempt(&ip).is_ok());
+        clear(&ip);
+    }
+
+    #[test]
+    fn concurrent_attempts_are_reserved_before_verification() {
+        let ip = format!("test-burst-{}", uuid::Uuid::new_v4());
+        for _ in 0..MAX_ATTEMPTS {
+            assert!(try_attempt(&ip).is_ok());
+        }
+        assert!(try_attempt(&ip).is_err());
+        clear(&ip);
     }
 }
 
@@ -202,14 +233,18 @@ mod exp_props {
         static NEXT_KEY: AtomicU64 = AtomicU64::new(0);
         let ip = format!("exp-prop-{}", NEXT_KEY.fetch_add(1, Ordering::Relaxed));
         for _ in 0..4 {
-            assert!(check(&ip).is_ok(), "not banned before the fifth failure");
-            record_failure(&ip);
-            assert!(check(&ip).is_ok(), "four failures must not ban {ip}");
+            assert!(
+                try_attempt(&ip).is_ok(),
+                "not banned before the fifth failure"
+            );
+            attempt_failed(&ip);
         }
-        record_failure(&ip);
-        assert!(check(&ip).is_err(), "the fifth failure must ban {ip}");
+        assert!(try_attempt(&ip).is_ok(), "fifth attempt must be allowed");
+        attempt_failed(&ip);
+        assert!(try_attempt(&ip).is_err(), "the fifth failure must ban {ip}");
         clear(&ip);
-        assert!(check(&ip).is_ok(), "clear must restore {ip}");
+        assert!(try_attempt(&ip).is_ok(), "clear must restore {ip}");
+        clear(&ip);
     }
 }
 

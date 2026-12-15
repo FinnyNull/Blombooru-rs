@@ -23,7 +23,7 @@ impl Config {
             PathBuf::from(std::env::var("MEDIA_DIR").unwrap_or_else(|_| "data/media".into()));
         let frontend_dir =
             PathBuf::from(std::env::var("FRONTEND_DIR").unwrap_or_else(|_| "frontend".into()));
-        std::fs::create_dir_all(&data_dir)?;
+        ensure_dir(&data_dir);
         for name in [
             "original",
             "original/Images",
@@ -32,7 +32,7 @@ impl Config {
             "thumbnails",
             "transcoded",
         ] {
-            std::fs::create_dir_all(media_dir.join(name))?;
+            ensure_dir(&media_dir.join(name));
         }
 
         let secret_key = match std::env::var("SECRET_KEY")
@@ -41,7 +41,16 @@ impl Config {
         {
             Some(value) if value.len() >= 32 => value.into_bytes(),
             Some(_) => anyhow::bail!("SECRET_KEY must contain at least 32 characters"),
-            None => load_or_create_secret(&data_dir)?,
+            None => match load_or_create_secret(&data_dir) {
+                Ok(secret) => secret,
+                Err(error) => {
+                    eprintln!(
+                        "warning: cannot load or create {}/secret.key ({error}); using an ephemeral secret for this process only - set SECRET_KEY in the environment to persist sessions across restarts",
+                        data_dir.display()
+                    );
+                    generate_secret()
+                }
+            },
         };
 
         let database_url = std::env::var("DATABASE_URL")
@@ -103,6 +112,26 @@ impl Config {
     }
 }
 
+/// Best-effort directory creation for container setups where volumes may
+/// be owned by a different uid, read-only, or SELinux-labelled: warn and
+/// let startup continue (writes will surface their own errors later)
+/// instead of crash-looping before the server can even explain itself.
+pub(crate) fn ensure_dir(path: &std::path::Path) {
+    if let Err(error) = std::fs::create_dir_all(path) {
+        eprintln!(
+            "warning: could not create directory {} ({error}); continuing - writes to it may fail until permissions are fixed",
+            path.display()
+        );
+    }
+}
+
+pub(crate) fn generate_secret() -> Vec<u8> {
+    (0..4)
+        .map(|_| uuid::Uuid::new_v4().simple().to_string())
+        .collect::<String>()
+        .into_bytes()
+}
+
 fn load_or_create_secret(data_dir: &std::path::Path) -> anyhow::Result<Vec<u8>> {
     let path = data_dir.join("secret.key");
     if path.exists() {
@@ -112,14 +141,12 @@ fn load_or_create_secret(data_dir: &std::path::Path) -> anyhow::Result<Vec<u8>> 
         }
         return Ok(secret);
     }
-    let secret = (0..4)
-        .map(|_| uuid::Uuid::new_v4().simple().to_string())
-        .collect::<String>();
+    let secret = generate_secret();
     std::fs::write(&path, &secret)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     }
-    Ok(secret.into_bytes())
+    Ok(secret)
 }

@@ -23,7 +23,12 @@ pub fn load_settings(data_dir: &Path) -> AppResult<Settings> {
         return Ok(serde_json::from_value(value)?);
     }
     let settings = Settings::default();
-    save_settings(data_dir, &settings)?;
+    if let Err(error) = save_settings(data_dir, &settings) {
+        eprintln!(
+            "warning: could not save default settings to {} ({error}); continuing with in-memory defaults",
+            data_dir.join("settings.json").display()
+        );
+    }
     Ok(settings)
 }
 
@@ -142,7 +147,7 @@ pub struct DemoLibrary {
 impl DemoLibrary {
     pub async fn scan(root: PathBuf, data_dir: PathBuf) -> AppResult<Self> {
         for name in ["original", "cache", "thumbnails", "transcoded"] {
-            std::fs::create_dir_all(root.join(name))?;
+            crate::config::ensure_dir(&root.join(name));
         }
         let original_root = root.join("original");
         let scan_root = original_root.clone();
@@ -265,7 +270,19 @@ fn scan_sync(
 ) -> AppResult<Vec<DemoItem>> {
     let mut items = Vec::new();
     for entry in WalkDir::new(original_root).follow_links(false) {
-        let entry = entry.map_err(|error| AppError::Io(error.into()))?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                eprintln!(
+                    "warning: skipping unreadable media path {} ({error}); continuing scan",
+                    error
+                        .path()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| original_root.display().to_string())
+                );
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -553,6 +570,19 @@ fn appended_extension(path: &Path, extension: &str) -> PathBuf {
 mod tests {
     use super::*;
     use image::{Rgb, RgbImage};
+
+    #[test]
+    fn scan_sync_tolerates_missing_root() {
+        let root =
+            std::env::temp_dir().join(format!("blombooru-demo-missing-{}", uuid::Uuid::new_v4()));
+        let items = scan_sync(
+            &root.join("original"),
+            &root,
+            &crate::demo_tags::TagMap::new(),
+        )
+        .unwrap();
+        assert!(items.is_empty());
+    }
 
     #[test]
     fn scans_original_recursively_and_ignores_output_directories() {
