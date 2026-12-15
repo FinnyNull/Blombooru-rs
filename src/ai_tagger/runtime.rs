@@ -1,7 +1,5 @@
 use super::{
-    custom_models, model_config,
-    model_config::ModelInferenceConfig,
-    preprocess::load_media_image,
+    custom_models, model_config, model_config::ModelInferenceConfig, preprocess::load_media_image,
     should_unload, DownloadTask, PredictRequest, PredictedTag, RuntimeInner, TagBlacklist, TagData,
     MODEL_NAME,
 };
@@ -97,7 +95,10 @@ impl AiTaggerState {
         if runtime.last_used.is_some_and(should_unload) {
             release_runtime(&mut runtime);
         }
-        runtime.loaded.as_ref().map(|model| model.model_name.clone())
+        runtime
+            .loaded
+            .as_ref()
+            .map(|model| model.model_name.clone())
     }
 
     pub fn unload(&self) {
@@ -186,9 +187,8 @@ impl AiTaggerState {
                 true,
             )
         } else if custom_models::is_custom_model_id(model_name) {
-            let (model_path, label_path) =
-                custom_models::model_paths(&self.data_dir(), model_name)
-                    .map_err(AppError::Internal)?;
+            let (model_path, label_path) = custom_models::model_paths(&self.data_dir(), model_name)
+                .map_err(AppError::Internal)?;
             (model_path, Some(label_path), false)
         } else {
             return Err(AppError::BadRequest(format!(
@@ -319,7 +319,9 @@ impl AiTaggerState {
                 .as_mut()
                 .ok_or_else(|| AppError::Internal("AI model is not loaded".into()))?;
             if loaded.model_name != model_name {
-                return Err(AppError::Internal("AI model changed while predicting".into()));
+                return Err(AppError::Internal(
+                    "AI model changed while predicting".into(),
+                ));
             }
             let input_name = loaded.input_name.clone();
             let output_name = loaded
@@ -393,7 +395,6 @@ impl AiTaggerState {
         raw_tags.truncate(20);
         Ok((tags, raw_tags, resolved_activation))
     }
-
 }
 
 fn requested_device() -> String {

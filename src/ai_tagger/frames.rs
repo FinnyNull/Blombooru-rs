@@ -54,7 +54,11 @@ pub fn clamp_multi_frame_consistency(value: i64) -> u32 {
 }
 
 pub fn white_test_png(side: u32) -> Vec<u8> {
-    let image = DynamicImage::ImageRgb8(RgbImage::from_pixel(side.max(1), side.max(1), Rgb([255, 255, 255])));
+    let image = DynamicImage::ImageRgb8(RgbImage::from_pixel(
+        side.max(1),
+        side.max(1),
+        Rgb([255, 255, 255]),
+    ));
     encode_frame_png(&image, side.max(1))
 }
 
@@ -80,7 +84,12 @@ pub fn encode_frame_png(image: &DynamicImage, max_side: u32) -> Vec<u8> {
         let scale = limit as f64 / width.max(height) as f64;
         let new_width = ((width as f64 * scale).round() as u32).max(1);
         let new_height = ((height as f64 * scale).round() as u32).max(1);
-        image::imageops::resize(&rgb, new_width, new_height, image::imageops::FilterType::Triangle)
+        image::imageops::resize(
+            &rgb,
+            new_width,
+            new_height,
+            image::imageops::FilterType::Triangle,
+        )
     } else {
         rgb
     };
@@ -110,7 +119,8 @@ fn thumbnail(image: &DynamicImage) -> (Vec<u8>, bool) {
     let mut max = 0u8;
     let mut total = 0u64;
     for pixel in small.pixels() {
-        let value = ((pixel[0] as u32 * 77 + pixel[1] as u32 * 150 + pixel[2] as u32 * 29) >> 8) as u8;
+        let value =
+            ((pixel[0] as u32 * 77 + pixel[1] as u32 * 150 + pixel[2] as u32 * 29) >> 8) as u8;
         min = min.min(value);
         max = max.max(value);
         total += value as u64;
@@ -254,7 +264,15 @@ fn read_video_frame(path: &Path, timestamp: f64) -> Option<DynamicImage> {
         .arg(format!("{timestamp:.3}"))
         .arg("-i")
         .arg(path)
-        .args(["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"])
+        .args([
+            "-frames:v",
+            "1",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "png",
+            "pipe:1",
+        ])
         .output()
         .ok()?;
     if !output.status.success() || output.stdout.is_empty() {
@@ -380,19 +398,13 @@ mod tests {
 
     fn encode_dynamic(image: &DynamicImage, format: image::ImageFormat) -> Vec<u8> {
         let mut out = Vec::new();
-        image
-            .write_to(&mut Cursor::new(&mut out), format)
-            .unwrap();
+        image.write_to(&mut Cursor::new(&mut out), format).unwrap();
         out
     }
 
     #[test]
     fn encodes_flattened_png_with_size_cap() {
-        let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(
-            4,
-            2,
-            Rgba([10, 20, 30, 0]),
-        ));
+        let image = DynamicImage::ImageRgba8(RgbaImage::from_pixel(4, 2, Rgba([10, 20, 30, 0])));
         let png = encode_frame_png(&image, 768);
         let decoded = image::load_from_memory(&png).unwrap().to_rgb8();
         // Transparent pixels become white, not black.
@@ -419,7 +431,12 @@ mod tests {
         encoder
             .set_repeat(image::codecs::gif::Repeat::Infinite)
             .unwrap();
-        let colors = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]];
+        let colors = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255, 255, 0, 255],
+        ];
         for color in colors {
             let frame = image::Frame::from_parts(
                 RgbaImage::from_pixel(16, 16, Rgba(color)),
@@ -439,7 +456,8 @@ mod tests {
     fn skips_near_duplicate_and_blank_frames() {
         let red = DynamicImage::ImageRgba8(RgbaImage::from_pixel(16, 16, Rgba([255, 0, 0, 255])));
         let red_again = red.clone();
-        let white = DynamicImage::ImageRgba8(RgbaImage::from_pixel(16, 16, Rgba([255, 255, 255, 255])));
+        let white =
+            DynamicImage::ImageRgba8(RgbaImage::from_pixel(16, 16, Rgba([255, 255, 255, 255])));
         let blue = DynamicImage::ImageRgba8(RgbaImage::from_pixel(16, 16, Rgba([0, 0, 255, 255])));
         let selected = select_distinct_frames(vec![red, red_again, white, blue], 12, 31);
         assert_eq!(selected.len(), 2);

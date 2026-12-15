@@ -45,7 +45,10 @@ pub fn router() -> Router<AppState> {
         .route("/shared/{uuid}/thumbnail", get(shared_thumbnail))
         .route("/shared/{uuid}/status", get(shared_status))
         .route("/shared/{uuid}/metadata", get(shared_metadata))
-        .route("/custom-background/file", get(public_custom_background_file))
+        .route(
+            "/custom-background/file",
+            get(public_custom_background_file),
+        )
         .route(
             "/admin/custom-background/upload",
             post(upload_custom_background),
@@ -847,9 +850,7 @@ pub async fn public_custom_background_file(
             "No uploaded custom background configured",
         );
     };
-    let Some(path) =
-        get_background_file_path(&state.inner.config.data_dir, &filename)
-    else {
+    let Some(path) = get_background_file_path(&state.inner.config.data_dir, &filename) else {
         return crate::custom_background::not_found_json("Custom background file not found");
     };
     let scope = if settings.require_auth {
@@ -897,9 +898,7 @@ pub async fn admin_custom_background_file(
     else {
         return crate::custom_background::not_found_json("Custom background file not found");
     };
-    let Some(path) =
-        get_background_file_path(&state.inner.config.data_dir, &filename)
-    else {
+    let Some(path) = get_background_file_path(&state.inner.config.data_dir, &filename) else {
         return crate::custom_background::not_found_json("Custom background file not found");
     };
     background_file_response(path, &filename, "private, no-cache").await
@@ -913,9 +912,7 @@ pub async fn upload_custom_background(
     uri: Uri,
     mut multipart: Multipart,
 ) -> AppResult<Response> {
-    use crate::custom_background::{
-        validate_and_store_uploaded_background, MAX_WALLPAPER_BYTES,
-    };
+    use crate::custom_background::{validate_and_store_uploaded_background, MAX_WALLPAPER_BYTES};
     crate::auth::require_admin_or_demo(&state, &headers, &uri).await?;
     let mut raw: Option<Vec<u8>> = None;
     while let Some(mut field) = multipart

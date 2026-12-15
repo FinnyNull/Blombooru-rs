@@ -58,8 +58,10 @@ pub async fn render(
             .get("custom_background")
             .unwrap_or(&serde_json::Value::Null),
     );
-    let custom_background_url =
-        crate::custom_background::custom_background_render_url(&state.inner.config.data_dir, &custom_background);
+    let custom_background_url = crate::custom_background::custom_background_render_url(
+        &state.inner.config.data_dir,
+        &custom_background,
+    );
     let keybindings = settings
         .extra
         .get("keybindings")

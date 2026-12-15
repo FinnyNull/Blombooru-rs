@@ -5,9 +5,7 @@
 //! are staged, validated, stored under `<data_dir>/custom_models/<slug>` and
 //! registered in `<data_dir>/custom_models.json`.
 
-use super::model_config::{
-    clamp_model_config, ModelInferenceConfig, IMAGENET_MEAN, IMAGENET_STD,
-};
+use super::model_config::{clamp_model_config, ModelInferenceConfig, IMAGENET_MEAN, IMAGENET_STD};
 use super::{TagData, MODEL_NAME};
 use ort::session::Session;
 use ort::value::ValueType;
@@ -20,7 +18,11 @@ pub const CUSTOM_MODEL_PREFIX: &str = "custom:";
 const ALLOWED_MODEL_EXTS: [&str; 1] = ["onnx"];
 const ALLOWED_LABEL_EXTS: [&str; 3] = ["csv", "json", "txt"];
 const ALLOWED_EXTRA_EXTS: [&str; 5] = ["data", "onnx_data", "pb", "bin", "weights"];
-const CONFIG_JSON_FILENAMES: [&str; 3] = ["config.json", "preprocessor_config.json", "model_config.json"];
+const CONFIG_JSON_FILENAMES: [&str; 3] = [
+    "config.json",
+    "preprocessor_config.json",
+    "model_config.json",
+];
 
 pub fn is_custom_model_id(model_id: &str) -> bool {
     model_id.starts_with(CUSTOM_MODEL_PREFIX)
@@ -56,11 +58,10 @@ pub fn sanitize_uploaded_filename(raw_name: &str) -> Result<String, String> {
     if base.chars().count() > 200 {
         return Err("Filename is too long".into());
     }
-    if base
-        .chars()
-        .any(|ch| (ch as u32) < 0x20 || ch == '\u{7f}')
-    {
-        return Err(format!("Filename contains invalid control characters: '{base}'"));
+    if base.chars().any(|ch| (ch as u32) < 0x20 || ch == '\u{7f}') {
+        return Err(format!(
+            "Filename contains invalid control characters: '{base}'"
+        ));
     }
     Ok(base)
 }
@@ -147,7 +148,8 @@ pub fn parse_label_file(path: &Path) -> Result<(TagData, &'static str, bool), St
         .to_lowercase();
     if extension == "json" {
         let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-        let data: Value = serde_json::from_str(&text).map_err(|error| format!("Invalid JSON label file: {error}"))?;
+        let data: Value = serde_json::from_str(&text)
+            .map_err(|error| format!("Invalid JSON label file: {error}"))?;
         if let Some(categories) = data.get("categories").and_then(Value::as_array) {
             let max_end = categories
                 .iter()
@@ -158,10 +160,7 @@ pub fn parse_label_file(path: &Path) -> Result<(TagData, &'static str, bool), St
                 })
                 .max()
                 .unwrap_or(0);
-            let declared = data
-                .get("num_classes")
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as usize;
+            let declared = data.get("num_classes").and_then(Value::as_u64).unwrap_or(0) as usize;
             let num_classes = declared.max(max_end);
             if num_classes == 0 {
                 return Err("PixAI label JSON contains no tag classes".into());
@@ -260,7 +259,11 @@ pub fn parse_label_file(path: &Path) -> Result<(TagData, &'static str, bool), St
             return finalize_labels(names, cats, "camie_json", false);
         }
         if let Some(object) = data.as_object() {
-            if !object.is_empty() && object.values().all(|value| value.is_i64() || value.is_u64()) {
+            if !object.is_empty()
+                && object
+                    .values()
+                    .all(|value| value.is_i64() || value.is_u64())
+            {
                 let max_index = object
                     .values()
                     .filter_map(|value| value.as_i64())
@@ -280,7 +283,10 @@ pub fn parse_label_file(path: &Path) -> Result<(TagData, &'static str, bool), St
                 let general_categories = vec!["general".to_string(); names.len()];
                 return finalize_labels(names, general_categories, "dict_json", false);
             }
-            if object.keys().all(|key| key.chars().all(|ch| ch.is_ascii_digit())) {
+            if object
+                .keys()
+                .all(|key| key.chars().all(|ch| ch.is_ascii_digit()))
+            {
                 let max_index = object
                     .keys()
                     .filter_map(|key| key.parse::<usize>().ok())
@@ -415,20 +421,23 @@ fn vec3_from(value: &Value) -> Option<[f64; 3]> {
     if items.len() != 3 {
         return None;
     }
-    Some([
-        items[0].as_f64()?,
-        items[1].as_f64()?,
-        items[2].as_f64()?,
-    ])
+    Some([items[0].as_f64()?, items[1].as_f64()?, items[2].as_f64()?])
 }
 
 fn parse_model_config_json(config_path: &Path) -> Result<ParsedConfig, String> {
     let text = std::fs::read_to_string(config_path)
         .map_err(|error| format!("Failed to read config '{}': {error}", config_path.display()))?;
-    let raw: Value = serde_json::from_str(&text)
-        .map_err(|error| format!("Failed to parse config '{}': {error}", config_path.display()))?;
+    let raw: Value = serde_json::from_str(&text).map_err(|error| {
+        format!(
+            "Failed to parse config '{}': {error}",
+            config_path.display()
+        )
+    })?;
     let Some(raw_object) = raw.as_object() else {
-        return Err(format!("Config file '{}' must be a JSON object.", config_path.display()));
+        return Err(format!(
+            "Config file '{}' must be a JSON object.",
+            config_path.display()
+        ));
     };
     let mut merged = Map::new();
     if let Some(pretrained) = raw_object.get("pretrained_cfg").and_then(Value::as_object) {
@@ -441,11 +450,11 @@ fn parse_model_config_json(config_path: &Path) -> Result<ParsedConfig, String> {
     }
     let mut overrides = Map::new();
     // 1. Input shape / size
-    let size_spec = merged.get("test_input_size").or_else(|| merged.get("input_size"));
+    let size_spec = merged
+        .get("test_input_size")
+        .or_else(|| merged.get("input_size"));
     if let Some(Value::Array(items)) = size_spec {
-        if matches!(items.len(), 3 | 4)
-            && items.iter().all(|v| v.as_u64().is_some_and(|n| n > 0))
-        {
+        if matches!(items.len(), 3 | 4) && items.iter().all(|v| v.as_u64().is_some_and(|n| n > 0)) {
             let dims: Vec<u64> = if items.len() == 4 {
                 items[1..].iter().filter_map(Value::as_u64).collect()
             } else {
@@ -632,11 +641,21 @@ fn inspect_onnx_and_labels(
     let num_labels = tag_data.num_labels();
     let environment = super::runtime::ort_environment().map_err(|error| error.to_string())?;
     let session = Session::builder(&environment)
-        .map_err(|error| format!("Failed to load ONNX model '{}': {error}", model_path.display()))?
+        .map_err(|error| {
+            format!(
+                "Failed to load ONNX model '{}': {error}",
+                model_path.display()
+            )
+        })?
         .with_intra_threads(2)
         .map_err(|error| format!("Failed to configure ONNX session: {error}"))?
         .commit_from_file(model_path)
-        .map_err(|error| format!("Failed to load ONNX model '{}': {error}", model_path.display()))?;
+        .map_err(|error| {
+            format!(
+                "Failed to load ONNX model '{}': {error}",
+                model_path.display()
+            )
+        })?;
     let inputs = session.inputs();
     if inputs.is_empty() {
         return Err("ONNX model defines no input tensors".into());
@@ -720,7 +739,11 @@ fn inspect_onnx_and_labels(
             batch_size: 1,
             temperature: 1.0,
             input_size: detected_size as u32,
-            input_layout: if is_nchw { "nchw".into() } else { "nhwc".into() },
+            input_layout: if is_nchw {
+                "nchw".into()
+            } else {
+                "nhwc".into()
+            },
             color_space: "rgb".into(),
             resize_mode: "pad_white".into(),
             interpolation: "bilinear".into(),
@@ -742,7 +765,11 @@ fn inspect_onnx_and_labels(
             normalization: "minus_one_to_one".into(),
             norm_mean: [0.5; 3],
             norm_std: [0.5; 3],
-            output_activation: if is_pixai { "sigmoid".into() } else { "auto".into() },
+            output_activation: if is_pixai {
+                "sigmoid".into()
+            } else {
+                "auto".into()
+            },
             output_index: detected_output_index as u32,
         }
     } else {
@@ -824,7 +851,13 @@ fn slugify(name: &str) -> String {
     let ascii: String = name
         .to_lowercase()
         .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') { ch } else { '-' })
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+                ch
+            } else {
+                '-'
+            }
+        })
         .collect();
     let mut out = String::new();
     let mut last_dash = false;
@@ -868,7 +901,8 @@ fn save_meta(data_dir: &Path, meta: &BTreeMap<String, Value>) -> Result<(), Stri
         .iter()
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
-    let bytes = serde_json::to_vec_pretty(&Value::Object(map)).map_err(|error| error.to_string())?;
+    let bytes =
+        serde_json::to_vec_pretty(&Value::Object(map)).map_err(|error| error.to_string())?;
     std::fs::write(&tmp, bytes).map_err(|error| error.to_string())?;
     std::fs::rename(&tmp, &target).map_err(|error| {
         let _ = std::fs::remove_file(&tmp);
@@ -986,11 +1020,21 @@ pub fn install_from_staging(
             };
         }
     }
-    clean_name = clean_name.chars().take(80).collect::<String>().trim().to_string();
+    clean_name = clean_name
+        .chars()
+        .take(80)
+        .collect::<String>()
+        .trim()
+        .to_string();
     let mut meta = load_meta(data_dir);
     let mut existing_slugs: HashSet<String> = meta
         .values()
-        .filter_map(|entry| entry.get("slug").and_then(Value::as_str).map(str::to_string))
+        .filter_map(|entry| {
+            entry
+                .get("slug")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .collect();
     if let Ok(read_dir) = std::fs::read_dir(custom_models_dir(data_dir)) {
         for child in read_dir.flatten() {
@@ -1060,10 +1104,16 @@ pub fn model_paths(data_dir: &Path, model_id: &str) -> Result<(PathBuf, PathBuf)
         .ok_or_else(|| "Custom model entry is missing slug".to_string())?;
     let model_dir = safe_model_dir(data_dir, slug)?;
     let model_fname = sanitize_uploaded_filename(
-        entry.get("model_file").and_then(Value::as_str).unwrap_or(""),
+        entry
+            .get("model_file")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
     )?;
     let label_fname = sanitize_uploaded_filename(
-        entry.get("label_file").and_then(Value::as_str).unwrap_or(""),
+        entry
+            .get("label_file")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
     )?;
     let model_path = model_dir.join(&model_fname);
     let label_path = model_dir.join(&label_fname);
@@ -1090,13 +1140,18 @@ pub fn effective_config(data_dir: &Path, model_id: &str) -> Result<ModelInferenc
     Ok(entry_effective_config(&entry))
 }
 
-pub fn update_config(data_dir: &Path, model_id: &str, raw_config: &Value) -> Result<ModelInferenceConfig, String> {
+pub fn update_config(
+    data_dir: &Path,
+    model_id: &str,
+    raw_config: &Value,
+) -> Result<ModelInferenceConfig, String> {
     let mut meta = load_meta(data_dir);
     let entry = meta
         .get_mut(model_id)
         .ok_or_else(|| format!("Custom model '{model_id}' not found"))?;
     let default_cfg = entry_default_config(entry);
-    let mut merged = serde_json::to_value(entry_effective_config(entry)).unwrap_or_else(|_| json!({}));
+    let mut merged =
+        serde_json::to_value(entry_effective_config(entry)).unwrap_or_else(|_| json!({}));
     if let (Some(target), Some(source)) = (merged.as_object_mut(), raw_config.as_object()) {
         for (key, value) in source {
             target.insert(key.clone(), value.clone());
@@ -1129,7 +1184,10 @@ pub fn descriptor(entry: &Value, loaded_model: Option<&str>) -> Value {
     let model_id = entry.get("id").and_then(Value::as_str).unwrap_or("");
     let default_cfg = entry_default_config(entry);
     let effective_cfg = entry_effective_config(entry);
-    let model_info = entry.get("model_info").cloned().unwrap_or_else(|| json!({}));
+    let model_info = entry
+        .get("model_info")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
     let fixed_batch_one = model_info
         .get("fixed_batch_one")
         .and_then(Value::as_bool)

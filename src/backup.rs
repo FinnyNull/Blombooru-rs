@@ -9,11 +9,11 @@ use axum::http::HeaderValue;
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Local, Utc};
 use serde_json::{json, Map, Value};
+use sha2::Digest;
 use sqlx::PgPool;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Seek, Write};
-use sha2::Digest;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tokio_util::io::ReaderStream;
@@ -378,7 +378,8 @@ async fn backup_settings(state: &AppState) -> AppResult<Value> {
         .and_then(Value::as_str)
         .map(str::to_owned);
     if let Some(filename) = uploaded {
-        if let Some(path) = crate::custom_background::get_background_file_path(data_dir, &filename) {
+        if let Some(path) = crate::custom_background::get_background_file_path(data_dir, &filename)
+        {
             let bytes = tokio::fs::read(&path).await?;
             let digest = hex::encode(sha2::Sha256::digest(&bytes));
             bg["uploaded_sha256"] = json!(digest);

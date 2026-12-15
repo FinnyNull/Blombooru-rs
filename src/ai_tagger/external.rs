@@ -89,12 +89,12 @@ impl ExternalError {
     }
     pub fn into_app_error(self) -> AppError {
         // Upstream surfaces the i18n message key as the HTTP error detail.
-        let detail = if self.message_key == MSG_INVALID_RESPONSE && self.detail.starts_with("admin.")
-        {
-            self.detail
-        } else {
-            self.message_key.to_string()
-        };
+        let detail =
+            if self.message_key == MSG_INVALID_RESPONSE && self.detail.starts_with("admin.") {
+                self.detail
+            } else {
+                self.message_key.to_string()
+            };
         AppError::External(self.http_status, detail)
     }
 }
@@ -203,7 +203,10 @@ pub fn validate_external_url(raw_url: &str) -> Result<String, ExternalError> {
         ));
     }
     if BLOCKED_HOSTNAMES.contains(&hostname.as_str()) {
-        return Err(ExternalError::config(MSG_INVALID_URL, "Blocked metadata host"));
+        return Err(ExternalError::config(
+            MSG_INVALID_URL,
+            "Blocked metadata host",
+        ));
     }
     match parsed.host() {
         Some(url::Host::Ipv4(ip)) => {
@@ -388,10 +391,14 @@ async fn send_request(
     }
 }
 
-async fn check_http_response(response: reqwest::Response) -> Result<reqwest::Response, ExternalError> {
+async fn check_http_response(
+    response: reqwest::Response,
+) -> Result<reqwest::Response, ExternalError> {
     let status = response.status();
     if status.is_redirection() {
-        return Err(ExternalError::response("External server attempted a redirect"));
+        return Err(ExternalError::response(
+            "External server attempted a redirect",
+        ));
     }
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return Err(ExternalError::auth(format!("HTTP {}", status.as_u16())));
@@ -446,7 +453,9 @@ async fn parse_response_body(response: reqwest::Response) -> Result<Value, Exter
     }
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Err(ExternalError::response("Empty response from external tagger"));
+        return Err(ExternalError::response(
+            "Empty response from external tagger",
+        ));
     }
     Ok(Value::String(trimmed.to_string()))
 }
@@ -470,7 +479,10 @@ fn apply_auth(
 }
 
 enum MultipartPart<'a> {
-    Field { name: &'a str, value: &'a str },
+    Field {
+        name: &'a str,
+        value: &'a str,
+    },
     File {
         name: &'a str,
         filename: &'a str,
@@ -532,7 +544,9 @@ async fn blombooru_health(ext: &ExternalSettings) -> Result<Value, ExternalError
     let response = check_http_response(response).await?;
     let data = parse_response_body(response).await?;
     if !data.is_object() {
-        return Err(ExternalError::response("Expected JSON object from /v1/health"));
+        return Err(ExternalError::response(
+            "Expected JSON object from /v1/health",
+        ));
     }
     Ok(data)
 }
@@ -552,7 +566,9 @@ async fn blombooru_list_models(ext: &ExternalSettings) -> Result<Vec<Value>, Ext
     if let Some(models) = data.as_array() {
         return Ok(models.clone());
     }
-    Err(ExternalError::response("Expected model list from /v1/models"))
+    Err(ExternalError::response(
+        "Expected model list from /v1/models",
+    ))
 }
 
 async fn blombooru_model_status(
@@ -574,7 +590,9 @@ async fn blombooru_model_status(
     let response = check_http_response(response).await?;
     let data = parse_response_body(response).await?;
     if !data.is_object() {
-        return Err(ExternalError::response("Expected JSON object from /v1/model-status"));
+        return Err(ExternalError::response(
+            "Expected JSON object from /v1/model-status",
+        ));
     }
     Ok(data)
 }
@@ -636,7 +654,9 @@ async fn blombooru_predict_frames(
     let frames = data
         .get("frames")
         .and_then(Value::as_array)
-        .ok_or_else(|| ExternalError::response("Expected {'frames': [...]} from /v1/predict-frames"))?;
+        .ok_or_else(|| {
+            ExternalError::response("Expected {'frames': [...]} from /v1/predict-frames")
+        })?;
     let mut out = Vec::with_capacity(frames.len());
     for entry in frames {
         let tags_value = if let Some(tags) = entry.get("tags").and_then(Value::as_array) {
@@ -665,7 +685,8 @@ async fn danbooru_predict_frame(
     png_bytes: &[u8],
 ) -> Result<Value, ExternalError> {
     let base = validate_external_url(&ext.url)?;
-    let parsed = url::Url::parse(&base).map_err(|_| ExternalError::config(MSG_INVALID_URL, "bad url"))?;
+    let parsed =
+        url::Url::parse(&base).map_err(|_| ExternalError::config(MSG_INVALID_URL, "bad url"))?;
     let endpoint = if parsed.path().is_empty() || parsed.path() == "/" {
         format!("{base}/evaluate")
     } else {
@@ -837,10 +858,10 @@ pub fn merge_remote_model_descriptor(
 }
 
 /// Fetch remote model descriptors for the settings/models endpoints.
-pub async fn fetch_external_models(
-    ext: &ExternalSettings,
-) -> (Vec<Value>, bool, Option<String>) {
-    if !ext.enabled || ext.provider_or_default() != PROVIDER_BLOMBOORU_TAGGER || ext.url.trim().is_empty()
+pub async fn fetch_external_models(ext: &ExternalSettings) -> (Vec<Value>, bool, Option<String>) {
+    if !ext.enabled
+        || ext.provider_or_default() != PROVIDER_BLOMBOORU_TAGGER
+        || ext.url.trim().is_empty()
     {
         return (Vec::new(), false, None);
     }
@@ -857,7 +878,9 @@ pub async fn fetch_external_models(
     }
 }
 
-pub async fn fetch_external_model_list(ext: &ExternalSettings) -> Result<Vec<Value>, ExternalError> {
+pub async fn fetch_external_model_list(
+    ext: &ExternalSettings,
+) -> Result<Vec<Value>, ExternalError> {
     let models = blombooru_list_models(ext).await?;
     Ok(models
         .into_iter()
@@ -889,7 +912,11 @@ pub fn resolve_external_batch_size(provider: &str, config: Option<&Value>) -> us
     }
     config
         .and_then(|cfg| cfg.get("batch_size"))
-        .and_then(|value| value.as_i64().or_else(|| value.as_str().and_then(|s| s.parse().ok())))
+        .and_then(|value| {
+            value
+                .as_i64()
+                .or_else(|| value.as_str().and_then(|s| s.parse().ok()))
+        })
         .unwrap_or(8)
         .clamp(1, 32) as usize
 }
@@ -1010,7 +1037,10 @@ fn split_delimited_string(text: &str) -> Vec<String> {
     if stripped.is_empty() {
         return Vec::new();
     }
-    let parts: Vec<&str> = if [",", ";", "\n", "\r"].iter().any(|sep| stripped.contains(sep)) {
+    let parts: Vec<&str> = if [",", ";", "\n", "\r"]
+        .iter()
+        .any(|sep| stripped.contains(sep))
+    {
         stripped.split([',', ';', '\r', '\n']).collect()
     } else {
         stripped.split_whitespace().collect()
@@ -1069,11 +1099,7 @@ fn unwrap_envelope(payload: &Value) -> Value {
                 if is_numeric_map(map) {
                     break;
                 }
-                if !map.is_empty()
-                    && map
-                        .keys()
-                        .all(|key| normalize_category_key(key).is_some())
-                {
+                if !map.is_empty() && map.keys().all(|key| normalize_category_key(key).is_some()) {
                     break;
                 }
                 let mut next = None;
@@ -1474,7 +1500,14 @@ pub fn aggregate_external_frame_tags(
     } else {
         required_frame_hits(num_frames, options.consistency)
     };
-    let category_order = ["character", "copyright", "artist", "general", "meta", "rating"];
+    let category_order = [
+        "character",
+        "copyright",
+        "artist",
+        "general",
+        "meta",
+        "rating",
+    ];
     struct Bucket {
         name: String,
         scores: Vec<f64>,
@@ -1547,12 +1580,15 @@ pub fn aggregate_external_frame_tags(
         if blacklist.matches(&category, &bucket.name) {
             continue;
         }
-        grouped.entry(category.clone()).or_default().push(PredictedTag {
-            name: bucket.name,
-            category,
-            confidence: mean as f32,
-            rating: "none".into(),
-        });
+        grouped
+            .entry(category.clone())
+            .or_default()
+            .push(PredictedTag {
+                name: bucket.name,
+                category,
+                confidence: mean as f32,
+                rating: "none".into(),
+            });
     }
     if !options.hide_rating_tags && !rating_buckets.is_empty() {
         let mut candidates: Vec<(i32, f64, String, f64)> = rating_buckets
@@ -1572,12 +1608,15 @@ pub fn aggregate_external_frame_tags(
         if let Some((_, _, name, mean)) = candidates.pop() {
             let category = "rating".to_string();
             if !blacklist.matches(&category, &name) {
-                grouped.entry(category.clone()).or_default().push(PredictedTag {
-                    name,
-                    category,
-                    confidence: mean as f32,
-                    rating: "none".into(),
-                });
+                grouped
+                    .entry(category.clone())
+                    .or_default()
+                    .push(PredictedTag {
+                        name,
+                        category,
+                        confidence: mean as f32,
+                        rating: "none".into(),
+                    });
             }
         }
     }
@@ -1718,7 +1757,8 @@ mod tests {
         assert_eq!(fmt, "tag_list");
         assert_eq!(tags.len(), 3);
 
-        let (tags, scores, fmt) = parse_external_response(&json!("1girl, blue_eyes\nhatsune_miku")).unwrap();
+        let (tags, scores, fmt) =
+            parse_external_response(&json!("1girl, blue_eyes\nhatsune_miku")).unwrap();
         assert!(!scores);
         assert_eq!(fmt, "delimited_string");
         assert_eq!(tags.len(), 3);

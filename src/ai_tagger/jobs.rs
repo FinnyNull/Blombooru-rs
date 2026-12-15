@@ -104,7 +104,10 @@ impl JobManager {
                 if !job_dir.is_dir() {
                     continue;
                 }
-                let Some(id) = job_dir.file_name().and_then(|v| v.to_str()).map(str::to_string)
+                let Some(id) = job_dir
+                    .file_name()
+                    .and_then(|v| v.to_str())
+                    .map(str::to_string)
                 else {
                     continue;
                 };
@@ -263,7 +266,9 @@ impl JobManager {
                     .as_ref()
                     .is_some_and(|tagger| tagger.is_downloaded())
             {
-                return Err(bad_request_key("admin.ai_tagger.error_model_not_downloaded"));
+                return Err(bad_request_key(
+                    "admin.ai_tagger.error_model_not_downloaded",
+                ));
             }
         }
         let general_threshold = body
@@ -542,13 +547,7 @@ impl JobManager {
         }
     }
 
-    async fn set_status(
-        &self,
-        job_id: &str,
-        status: &str,
-        error: Option<String>,
-        finished: bool,
-    ) {
+    async fn set_status(&self, job_id: &str, status: &str, error: Option<String>, finished: bool) {
         {
             let mut inner = self.inner.lock().await;
             if let Some(meta) = inner.jobs.get_mut(job_id) {
@@ -567,7 +566,6 @@ impl JobManager {
         }
         self.flush_meta(job_id).await;
     }
-
 }
 
 fn write_meta_file(job_dir: &Path, meta: &JobMeta) -> std::io::Result<()> {
@@ -609,7 +607,9 @@ async fn run_job(state: &AppState, job_id: &str) {
     let token = CancellationToken::new();
     {
         let mut inner = manager.inner.lock().await;
-        inner.cancel_tokens.insert(job_id.to_string(), token.clone());
+        inner
+            .cancel_tokens
+            .insert(job_id.to_string(), token.clone());
     }
     manager.set_status(job_id, "running", None, false).await;
 
@@ -681,31 +681,33 @@ async fn run_job(state: &AppState, job_id: &str) {
         }
         manager.flush_meta(job_id).await;
         match crate::routes::ai_tagger::source_path(state, media_id).await {
-            Ok(path) => match crate::routes::ai_tagger::predict_with_context(state, path, &context).await {
-                Ok(tags) => {
-                    let names: Vec<String> = tags.into_iter().map(|tag| tag.name).collect();
-                    let has_tags = !names.is_empty();
-                    let entry = json!({
-                        "media_id": media_id,
-                        "status": "ok",
-                        "tags": names,
-                        "has_new_tags": has_tags
-                    });
-                    manager
-                        .record_result(job_id, media_id, entry, has_tags, false)
-                        .await;
+            Ok(path) => {
+                match crate::routes::ai_tagger::predict_with_context(state, path, &context).await {
+                    Ok(tags) => {
+                        let names: Vec<String> = tags.into_iter().map(|tag| tag.name).collect();
+                        let has_tags = !names.is_empty();
+                        let entry = json!({
+                            "media_id": media_id,
+                            "status": "ok",
+                            "tags": names,
+                            "has_new_tags": has_tags
+                        });
+                        manager
+                            .record_result(job_id, media_id, entry, has_tags, false)
+                            .await;
+                    }
+                    Err(error) => {
+                        let entry = json!({
+                            "media_id": media_id,
+                            "status": "error",
+                            "error": error.detail()
+                        });
+                        manager
+                            .record_result(job_id, media_id, entry, false, true)
+                            .await;
+                    }
                 }
-                Err(error) => {
-                    let entry = json!({
-                        "media_id": media_id,
-                        "status": "error",
-                        "error": error.detail()
-                    });
-                    manager
-                        .record_result(job_id, media_id, entry, false, true)
-                        .await;
-                }
-            },
+            }
             Err(error) => {
                 let entry = json!({
                     "media_id": media_id,
@@ -723,9 +725,7 @@ async fn run_job(state: &AppState, job_id: &str) {
         inner.cancel_tokens.remove(job_id);
     }
     if cancelled || token.is_cancelled() {
-        manager
-            .set_status(job_id, "cancelled", None, true)
-            .await;
+        manager.set_status(job_id, "cancelled", None, true).await;
     } else {
         manager.set_status(job_id, "completed", None, true).await;
     }
@@ -749,5 +749,3 @@ async fn media_filename(state: &AppState, media_id: i64) -> Option<String> {
             .map(|media| media.filename)
     }
 }
-
-

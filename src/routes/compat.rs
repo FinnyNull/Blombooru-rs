@@ -1921,9 +1921,7 @@ async fn restore_custom_background_settings(
                 tracing::warn!(
                     "Rejected mismatched custom_background archive path in backup: {uploaded_archive_path:?}"
                 );
-            } else if let Some(raw_bytes) =
-                zip_entry(bytes, &expected_entry, MAX_WALLPAPER_BYTES)
-            {
+            } else if let Some(raw_bytes) = zip_entry(bytes, &expected_entry, MAX_WALLPAPER_BYTES) {
                 match validate_and_import_background_bytes(
                     &state.inner.config.data_dir,
                     &raw_bytes,

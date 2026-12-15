@@ -1,6 +1,5 @@
 use crate::ai_tagger::{
-    custom_models,
-    downloader,
+    custom_models, downloader,
     external::{self, ExternalSettings},
     frames::{self, MultiFrameConfig},
     model_config::{self, ModelInferenceConfig},
@@ -167,7 +166,9 @@ async fn dismiss_job_banner(
     Path(job_id): Path<String>,
 ) -> AppResult<Json<Value>> {
     require_admin_or_demo(&state, &headers, &uri).await?;
-    Ok(Json(state.inner.ai_tagger_jobs.dismiss_banner(&job_id).await?))
+    Ok(Json(
+        state.inner.ai_tagger_jobs.dismiss_banner(&job_id).await?,
+    ))
 }
 
 fn tagger(state: &AppState) -> AppResult<&AiTaggerState> {
@@ -344,7 +345,9 @@ async fn get_settings(
     require_admin_or_demo(&state, &headers, &uri).await?;
     let settings = state.inner.settings.read().await.clone();
     let tagger_settings = TaggerSettings::from_settings(&settings);
-    Ok(Json(settings_payload(&state, &tagger_settings, false).await?))
+    Ok(Json(
+        settings_payload(&state, &tagger_settings, false).await?,
+    ))
 }
 
 async fn update_settings(
@@ -358,8 +361,7 @@ async fn update_settings(
     let mut tagger_settings = TaggerSettings::from_settings(&current);
     let inference_config = update.inference_config.clone();
     tagger_settings.apply_update(update)?;
-    if !tagger_settings.external.enabled
-        && !local_model_exists(&state, &tagger_settings.model_name)
+    if !tagger_settings.external.enabled && !local_model_exists(&state, &tagger_settings.model_name)
     {
         return Err(AppError::BadRequest(format!(
             "Unknown model: {}",
@@ -370,8 +372,7 @@ async fn update_settings(
     if let Some(config) = inference_config.filter(|value| value.is_object()) {
         let data_dir = state.inner.config.data_dir.clone();
         if tagger_settings.external.enabled {
-            if tagger_settings.external.provider_or_default()
-                == external::PROVIDER_BLOMBOORU_TAGGER
+            if tagger_settings.external.provider_or_default() == external::PROVIDER_BLOMBOORU_TAGGER
             {
                 let target = tagger_settings.external.model_name.trim().to_string();
                 if !target.is_empty() {
@@ -392,10 +393,10 @@ async fn update_settings(
                         }
                     }
                     let clamped = model_config::clamp_model_config(Some(&merged_value), &base);
-                    tagger_settings.external.model_settings.insert(
-                        target,
-                        model_config::config_json(&clamped),
-                    );
+                    tagger_settings
+                        .external
+                        .model_settings
+                        .insert(target, model_config::config_json(&clamped));
                 }
             }
         } else {
@@ -404,8 +405,7 @@ async fn update_settings(
             let _ = data_dir_for_config;
             if target == MODEL_NAME {
                 let base = ModelInferenceConfig::pixai_default();
-                let current_cfg =
-                    local_model_config(&state, &tagger_settings, MODEL_NAME);
+                let current_cfg = local_model_config(&state, &tagger_settings, MODEL_NAME);
                 let merged = model_config::merge_model_config(&current_cfg, &config);
                 if merged == base {
                     tagger_settings.model_settings.remove(MODEL_NAME);
@@ -529,12 +529,12 @@ async fn model_status(
     if custom_models::is_custom_model_id(&model_name) {
         let entry = custom_models::get_model(&state.inner.config.data_dir, &model_name)
             .ok_or_else(|| AppError::BadRequest(format!("Unknown model: {model_name}")))?;
-        let loaded = tagger(&state).ok().and_then(|tagger| tagger.loaded_model_name());
+        let loaded = tagger(&state)
+            .ok()
+            .and_then(|tagger| tagger.loaded_model_name());
         return Ok(Json(custom_models::descriptor(&entry, loaded.as_deref())));
     }
-    Err(AppError::BadRequest(format!(
-        "Unknown model: {model_name}"
-    )))
+    Err(AppError::BadRequest(format!("Unknown model: {model_name}")))
 }
 
 async fn download_model(
@@ -545,7 +545,9 @@ async fn download_model(
 ) -> AppResult<Response> {
     require_admin_or_demo(&state, &headers, &uri).await?;
     if custom_models::is_custom_model_id(&model_name) {
-        return Err(AppError::BadRequest(external::MSG_UNSUPPORTED_ACTION.into()));
+        return Err(AppError::BadRequest(
+            external::MSG_UNSUPPORTED_ACTION.into(),
+        ));
     }
     validate_model(&model_name)?;
     let tagger = tagger(&state)?;
@@ -655,9 +657,7 @@ async fn load_model(
         && !(custom_models::is_custom_model_id(&model_name)
             && custom_models::get_model(&state.inner.config.data_dir, &model_name).is_some())
     {
-        return Err(AppError::BadRequest(format!(
-            "Unknown model: {model_name}"
-        )));
+        return Err(AppError::BadRequest(format!("Unknown model: {model_name}")));
     }
     let config = local_model_config(&state, &tagger_settings, &model_name);
     tagger(&state)?
@@ -691,8 +691,7 @@ async fn upload_custom_model(
             .into_response());
     }
     let data_dir = state.inner.config.data_dir.clone();
-    let staging =
-        custom_models::create_staging_dir(&data_dir).map_err(AppError::Internal)?;
+    let staging = custom_models::create_staging_dir(&data_dir).map_err(AppError::Internal)?;
     let display_name = String::new();
     let display_name = std::sync::Arc::new(tokio::sync::Mutex::new(display_name));
     let mut seen_names = std::collections::HashSet::new();
@@ -775,7 +774,9 @@ async fn upload_custom_model(
     custom_models::cleanup_staging_dir(&staging);
     match installed {
         Ok((entry, warnings)) => {
-            let loaded = tagger(&state).ok().and_then(|tagger| tagger.loaded_model_name());
+            let loaded = tagger(&state)
+                .ok()
+                .and_then(|tagger| tagger.loaded_model_name());
             let descriptor = custom_models::descriptor(&entry, loaded.as_deref());
             Ok((
                 StatusCode::CREATED,
@@ -857,8 +858,9 @@ async fn test_model(
             .map_err(|error| error.into_app_error())?;
     }
     if effective_external.enabled {
-        let model_used = external::resolve_external_target_model(&effective_external, &request.model_name)
-            .map_err(|error| error.into_app_error())?;
+        let model_used =
+            external::resolve_external_target_model(&effective_external, &request.model_name)
+                .map_err(|error| error.into_app_error())?;
         let context = PredictionContext {
             tagger: tagger(&state)?.clone(),
             request: request.clone(),
@@ -869,9 +871,15 @@ async fn test_model(
             local_model: tagger_settings.model_name.clone(),
             local_config: local_model_config(&state, &tagger_settings, &tagger_settings.model_name),
         };
-        let tags = predict_external_path(&state, image_path, &effective_external, &model_used, &context)
-            .await
-            .map_err(|error| error.into_app_error())?;
+        let tags = predict_external_path(
+            &state,
+            image_path,
+            &effective_external,
+            &model_used,
+            &context,
+        )
+        .await
+        .map_err(|error| error.into_app_error())?;
         let mut top_raw = tags.clone();
         top_raw.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
         top_raw.truncate(20);
@@ -902,12 +910,14 @@ async fn test_model(
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| tagger_settings.model_name.clone());
     if !local_model_exists(&state, &model_name) {
-        return Err(AppError::BadRequest(format!(
-            "Unknown model: {model_name}"
-        )));
+        return Err(AppError::BadRequest(format!("Unknown model: {model_name}")));
     }
     let base_config = local_model_config(&state, &tagger_settings, &model_name);
-    let config = match body.inference_config.as_ref().filter(|value| value.is_object()) {
+    let config = match body
+        .inference_config
+        .as_ref()
+        .filter(|value| value.is_object())
+    {
         Some(overrides) => model_config::merge_model_config(&base_config, overrides),
         None => base_config.clone(),
     };
@@ -923,7 +933,12 @@ async fn test_model(
         .await?;
     let is_custom = custom_models::is_custom_model_id(&model_name);
     let display_name = custom_models::get_model(&state.inner.config.data_dir, &model_name)
-        .and_then(|entry| entry.get("display_name").and_then(Value::as_str).map(str::to_string))
+        .and_then(|entry| {
+            entry
+                .get("display_name")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| model_name.clone());
     let model_details = custom_models::get_model(&state.inner.config.data_dir, &model_name)
         .and_then(|entry| entry.get("model_info").cloned())
@@ -1090,11 +1105,10 @@ async fn predict_local_frames(
 ) -> AppResult<Vec<PredictedTag>> {
     let multi = context.multi_frame;
     let frames_path = path.clone();
-    let images = tokio::task::spawn_blocking(move || {
-        frames::prepare_local_frames(&frames_path, &multi)
-    })
-    .await
-    .map_err(|error| AppError::Internal(error.to_string()))?;
+    let images =
+        tokio::task::spawn_blocking(move || frames::prepare_local_frames(&frames_path, &multi))
+            .await
+            .map_err(|error| AppError::Internal(error.to_string()))?;
     if images.len() <= 1 {
         return context
             .tagger
@@ -1129,30 +1143,31 @@ async fn predict_local_frames(
     let tagger_clone = context.tagger.clone();
     let model_name = context.local_model.clone();
     let config = context.local_config.clone();
-    let frame_tag_lists = tokio::task::spawn_blocking(move || -> AppResult<Vec<Vec<external::RawExternalTag>>> {
-        let mut out = Vec::with_capacity(images.len());
-        for image in images {
-            let (tags, _, _) = tagger_clone.predict_dynamic_blocking(
-                image,
-                &per_frame_request,
-                &per_frame_blacklist,
-                &model_name,
-                &config,
-            )?;
-            out.push(
-                tags.into_iter()
-                    .map(|tag| external::RawExternalTag {
-                        name: tag.name,
-                        category: Some(tag.category),
-                        confidence: Some(tag.confidence as f64),
-                    })
-                    .collect(),
-            );
-        }
-        Ok(out)
-    })
-    .await
-    .map_err(|error| AppError::Internal(error.to_string()))??;
+    let frame_tag_lists =
+        tokio::task::spawn_blocking(move || -> AppResult<Vec<Vec<external::RawExternalTag>>> {
+            let mut out = Vec::with_capacity(images.len());
+            for image in images {
+                let (tags, _, _) = tagger_clone.predict_dynamic_blocking(
+                    image,
+                    &per_frame_request,
+                    &per_frame_blacklist,
+                    &model_name,
+                    &config,
+                )?;
+                out.push(
+                    tags.into_iter()
+                        .map(|tag| external::RawExternalTag {
+                            name: tag.name,
+                            category: Some(tag.category),
+                            confidence: Some(tag.confidence as f64),
+                        })
+                        .collect(),
+                );
+            }
+            Ok(out)
+        })
+        .await
+        .map_err(|error| AppError::Internal(error.to_string()))??;
     Ok(external::aggregate_external_frame_tags(
         &frame_tag_lists,
         external::AggregateOptions {

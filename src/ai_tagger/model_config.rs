@@ -79,7 +79,6 @@ impl ModelInferenceConfig {
             output_index: 0,
         }
     }
-
 }
 
 fn clamp_int(value: Option<&Value>, low: i64, high: i64, default: i64) -> i64 {
@@ -143,7 +142,10 @@ fn clamp_vec3(value: Option<&Value>, low: f64, high: f64, default: [f64; 3]) -> 
 }
 
 /// Validate and clamp a model inference config dictionary against strict bounds.
-pub fn clamp_model_config(raw: Option<&Value>, base: &ModelInferenceConfig) -> ModelInferenceConfig {
+pub fn clamp_model_config(
+    raw: Option<&Value>,
+    base: &ModelInferenceConfig,
+) -> ModelInferenceConfig {
     let empty = serde_json::Map::new();
     let data = raw.and_then(Value::as_object).unwrap_or(&empty);
     let get = |key: &str| data.get(key);
@@ -151,7 +153,11 @@ pub fn clamp_model_config(raw: Option<&Value>, base: &ModelInferenceConfig) -> M
         batch_size: clamp_int(get("batch_size"), 1, 64, base.batch_size as i64) as u32,
         temperature: clamp_float(get("temperature"), 0.05, 5.0, base.temperature, 4),
         input_size: clamp_int(get("input_size"), 64, 2048, base.input_size as i64) as u32,
-        input_layout: clean_enum(get("input_layout"), &VALID_INPUT_LAYOUTS, &base.input_layout),
+        input_layout: clean_enum(
+            get("input_layout"),
+            &VALID_INPUT_LAYOUTS,
+            &base.input_layout,
+        ),
         color_space: clean_enum(get("color_space"), &VALID_COLOR_SPACES, &base.color_space),
         resize_mode: clean_enum(get("resize_mode"), &VALID_RESIZE_MODES, &base.resize_mode),
         interpolation: clean_enum(
@@ -231,7 +237,8 @@ pub fn prepare_image_with_config(
         }
         "pad_white" => {
             let max_dim = width.max(height);
-            let mut square = image::RgbImage::from_pixel(max_dim, max_dim, image::Rgb([255, 255, 255]));
+            let mut square =
+                image::RgbImage::from_pixel(max_dim, max_dim, image::Rgb([255, 255, 255]));
             let pad_left = (max_dim - width) / 2;
             let pad_top = (max_dim - height) / 2;
             image::imageops::replace(&mut square, &rgb, pad_left as i64, pad_top as i64);
@@ -274,8 +281,7 @@ pub fn prepare_image_with_config(
                 "minus_one_to_one" => (raw / 255.0 - 0.5) / 0.5,
                 "imagenet" => (raw / 255.0 - IMAGENET_MEAN[channel]) / IMAGENET_STD[channel],
                 "custom" => {
-                    (raw / 255.0 - config.norm_mean[channel])
-                        / config.norm_std[channel].max(1e-6)
+                    (raw / 255.0 - config.norm_mean[channel]) / config.norm_std[channel].max(1e-6)
                 }
                 _ => raw,
             } as f32;
@@ -331,7 +337,11 @@ pub fn apply_output_postprocessing(
             let out_of_range = raw
                 .iter()
                 .any(|value| *value < -1e-4 || *value > 1.0 + 1e-4);
-            if out_of_range { "sigmoid" } else { "none" }
+            if out_of_range {
+                "sigmoid"
+            } else {
+                "none"
+            }
         }
         "sigmoid" => "sigmoid",
         _ => "none",
@@ -427,5 +437,4 @@ mod tests {
         assert_eq!(resolved, "sigmoid");
         assert!(acted[1] > 0.8);
     }
-
 }

@@ -194,7 +194,10 @@ pub fn custom_background_render_url(data_dir: &Path, bg: &Value) -> Option<Strin
             ));
         }
     }
-    let media_id = bg.get("media_id").and_then(Value::as_i64).filter(|id| *id > 0)?;
+    let media_id = bg
+        .get("media_id")
+        .and_then(Value::as_i64)
+        .filter(|id| *id > 0)?;
     Some(format!("/api/media/{media_id}/file"))
 }
 
@@ -216,9 +219,7 @@ fn blocked_prefix(raw: &[u8]) -> bool {
 
 fn exif_orientation(raw: &[u8]) -> Option<image::metadata::Orientation> {
     let mut cursor = Cursor::new(raw);
-    let exif = exif::Reader::new()
-        .read_from_container(&mut cursor)
-        .ok()?;
+    let exif = exif::Reader::new().read_from_container(&mut cursor).ok()?;
     let field = exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)?;
     let value = field.value.get_uint(0)?;
     image::metadata::Orientation::from_exif(value as u8)
@@ -307,9 +308,8 @@ fn encode_static(image: &image::DynamicImage, target: TargetFormat) -> Result<Ve
             for (x, y, pixel) in rgba.enumerate_pixels() {
                 let alpha = pixel[3] as u32;
                 // Flatten transparency onto black, matching upstream's PIL path.
-                let blend = |channel: u8| -> u8 {
-                    ((channel as u32 * alpha + 127) / 255).min(255) as u8
-                };
+                let blend =
+                    |channel: u8| -> u8 { ((channel as u32 * alpha + 127) / 255).min(255) as u8 };
                 rgb.put_pixel(
                     x,
                     y,
@@ -431,8 +431,8 @@ pub fn validate_and_store_uploaded_background(
 ) -> Result<StoredBackground, String> {
     let (format, animated) = validate_image(raw)?;
     let (final_bytes, target_format) = if animated {
-        let ext = extension_for_format(format)
-            .ok_or_else(|| "Unsupported image format".to_string())?;
+        let ext =
+            extension_for_format(format).ok_or_else(|| "Unsupported image format".to_string())?;
         (raw.to_vec(), ext)
     } else {
         let target = match format {
@@ -503,8 +503,8 @@ pub fn validate_and_import_background_bytes(
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or("");
-    let compatible = target_ext == expected_ext
-        || (target_ext == "jpg" && format == image::ImageFormat::Jpeg);
+    let compatible =
+        target_ext == expected_ext || (target_ext == "jpg" && format == image::ImageFormat::Jpeg);
     if !compatible {
         return Err("Unsupported custom background extension".into());
     }
@@ -623,11 +623,19 @@ pub fn active_uploaded_filename(settings: &crate::settings::Settings) -> Option<
 }
 
 pub fn not_found_json(detail: &str) -> Response {
-    (StatusCode::NOT_FOUND, axum::Json(json!({ "detail": detail }))).into_response()
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(json!({ "detail": detail })),
+    )
+        .into_response()
 }
 
 pub fn bad_request_json(detail: &str) -> Response {
-    (StatusCode::BAD_REQUEST, axum::Json(json!({ "detail": detail }))).into_response()
+    (
+        StatusCode::BAD_REQUEST,
+        axum::Json(json!({ "detail": detail })),
+    )
+        .into_response()
 }
 
 /// Sanitize the `custom_background` settings block after an admin settings
@@ -698,9 +706,7 @@ mod tests {
         assert!(is_valid_background_filename(
             "bg_0123456789abcdef0123456789abcdef.png"
         ));
-        assert!(is_valid_background_filename(
-            "bg_0123456789abcdef.webp"
-        ));
+        assert!(is_valid_background_filename("bg_0123456789abcdef.webp"));
         assert!(!is_valid_background_filename("bg_short.png"));
         assert!(!is_valid_background_filename(
             "bg_0123456789ABCDEF0123456789abcdef.png"
@@ -773,14 +779,10 @@ mod tests {
     #[test]
     fn cleanup_keeps_active_and_new_files() {
         let dir = temp_dir("cleanup");
-        let first =
-            validate_and_store_uploaded_background(&dir, &png_bytes(8, 8), None).unwrap();
-        let second = validate_and_store_uploaded_background(
-            &dir,
-            &png_bytes(9, 9),
-            Some(&first.filename),
-        )
-        .unwrap();
+        let first = validate_and_store_uploaded_background(&dir, &png_bytes(8, 8), None).unwrap();
+        let second =
+            validate_and_store_uploaded_background(&dir, &png_bytes(9, 9), Some(&first.filename))
+                .unwrap();
         assert!(get_background_file_path(&dir, &first.filename).is_some());
         // With no active filename, the first upload is orphaned.
         let remaining = cleanup_orphaned_custom_backgrounds(
@@ -798,8 +800,7 @@ mod tests {
     #[test]
     fn render_url_prefers_uploaded_file() {
         let dir = temp_dir("render");
-        let stored =
-            validate_and_store_uploaded_background(&dir, &png_bytes(4, 4), None).unwrap();
+        let stored = validate_and_store_uploaded_background(&dir, &png_bytes(4, 4), None).unwrap();
         let url = custom_background_render_url(
             &dir,
             &json!({ "enabled": true, "media_id": 3, "uploaded_filename": stored.filename }),
