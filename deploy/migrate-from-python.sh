@@ -5,6 +5,14 @@
 # migrations once and while the web app is stopped.
 set -eu
 
+HASH_UPDATE_FILE=""
+cleanup_tmp() {
+    if [ -n "$HASH_UPDATE_FILE" ]; then
+        rm -f "$HASH_UPDATE_FILE"
+    fi
+}
+trap cleanup_tmp EXIT
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_DIR="${APP_DIR:-$SCRIPT_DIR}"
 if [ ! -f "$APP_DIR/Containerfile" ] && [ -f "$SCRIPT_DIR/../Containerfile" ]; then
@@ -24,8 +32,9 @@ Usage: migrate-from-python.sh [--dry-run] [--media-dir DIR]
 
 Copies upstream Python Blombooru tables (blombooru_*) into the Blombooru-rs
 tables (media, tags, media_tags, albums, users, api_keys, ...), normalizes
-stored paths from "media/original/..." to "original/...", and preserves all
-existing tags so AI tagging does not have to be repeated.
+stored paths from "media/original/..." to "original/...", converts classic
+32-character MD5 media hashes to SHA-256 from the original files, and preserves
+all existing tags so AI tagging does not have to be repeated.
 
 The legacy tables must be present in the same PostgreSQL database as the Rust
 schema (reuse the old pgdata volume or restore a pg_dump into a fresh database).
@@ -34,9 +43,12 @@ app, then run this script.
 
 Options:
   --dry-run, -n      Check the source and target and print row/file counts only
-  --media-dir DIR    Directory containing original/, thumbnails/, transcoded/
-                     for the file-existence check (default: $MEDIA_DIR or the
-                     sibling media/ directory of the app)
+  --media-dir DIR    Directory containing original/, thumbnails/, transcoded/.
+                     Required when legacy media rows use classic 32-character
+                     MD5 hashes (normal Blombooru databases) so SHA-256 hashes
+                     can be computed from the original files; also verifies that
+                     every original exists. Default: $MEDIA_DIR or the sibling
+                     media/ directory of the app.
   -h, --help         Show this help
 
 Connection selection (first match wins):
@@ -89,6 +101,64 @@ done
 fail() {
     printf 'error: %s\n' "$*" >&2
     exit 1
+}
+
+hash_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum -- "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 -- "$1" | awk '{print $1}'
+    else
+        return 1
+    fi
+}
+
+prepare_hash_updates() {
+    md5_rows="$(query "SELECT count(*) FROM blombooru_media WHERE btrim(hash) ~ '^[0-9a-fA-F]{32}$';")"
+    if [ "$md5_rows" = "0" ]; then
+        return 0
+    fi
+    if [ -z "$CHECK_MEDIA_DIR" ]; then
+        fail "$md5_rows legacy media row(s) use classic 32-character MD5 hashes. Pass --media-dir /path/to/classic/media (or set MEDIA_DIR) so SHA-256 hashes can be computed from the original files."
+    fi
+    if [ ! -d "$CHECK_MEDIA_DIR" ]; then
+        fail "media directory not found for MD5 to SHA-256 conversion: $CHECK_MEDIA_DIR"
+    fi
+    if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+        fail "sha256sum or shasum is required to convert classic MD5 media hashes to SHA-256"
+    fi
+    list_file="$(mktemp "${TMPDIR:-/tmp}/blombooru-md5-rows.XXXXXX")"
+    HASH_UPDATE_FILE="$(mktemp "${TMPDIR:-/tmp}/blombooru-hash-updates.XXXXXX")"
+    : > "$HASH_UPDATE_FILE"
+    query "SELECT id || E'\t' || regexp_replace(replace(btrim(path), chr(92), '/'), '^(\\./)?media/', '') FROM blombooru_media WHERE btrim(hash) ~ '^[0-9a-fA-F]{32}$' ORDER BY id;" > "$list_file"
+    checked=0
+    missing=0
+    tab="$(printf '\t')"
+    while IFS="$tab" read -r media_id rel || [ -n "$media_id" ]; do
+        [ -n "$media_id" ] || continue
+        checked=$((checked + 1))
+        source_file="$CHECK_MEDIA_DIR/$rel"
+        if [ ! -f "$source_file" ]; then
+            missing=$((missing + 1))
+            if [ "$missing" -le 5 ]; then
+                printf 'missing original for hash conversion: %s\n' "$rel" >&2
+            fi
+            continue
+        fi
+        sha="$(hash_file "$source_file" || true)"
+        if [ "${#sha}" -ne 64 ] || printf '%s' "$sha" | grep -q '[^0-9a-f]'; then
+            rm -f "$list_file"
+            fail "could not compute SHA-256 for $rel"
+        fi
+        printf "UPDATE media SET hash = '%s' WHERE id = %s;\n" "$sha" "$media_id" >> "$HASH_UPDATE_FILE"
+    done < "$list_file"
+    rm -f "$list_file"
+    if [ "$missing" -gt 0 ]; then
+        rm -f "$HASH_UPDATE_FILE"
+        HASH_UPDATE_FILE=""
+        fail "$missing original file(s) are missing under $CHECK_MEDIA_DIR; cannot compute SHA-256 hashes for Blombooru-rs"
+    fi
+    printf 'Classic MD5 hashes: converted %s media file(s) to SHA-256\n' "$checked"
 }
 
 PSQL_USER="${POSTGRES_USER:-postgres}"
@@ -222,14 +292,13 @@ if [ "$target_rows" != "0" ]; then
     fail "target Blombooru-rs tables already contain rows ($target_rows total). Run this migration against a fresh database before onboarding or importing media."
 fi
 
-settings_rows="$(query "SELECT count(*) FROM app_settings WHERE id = 1;")"
-if [ "$settings_rows" != "1" ]; then
-    fail "app_settings row is missing. Start Blombooru-rs once against this database so it initializes settings, stop the web app, then re-run this script."
+invalid_hashes="$(query "SELECT count(*) FROM blombooru_media WHERE hash IS NULL OR (btrim(hash) !~ '^[0-9a-fA-F]{32}$' AND btrim(hash) !~ '^[0-9a-fA-F]{64}$');")"
+if [ "$invalid_hashes" != "0" ]; then
+    fail "$invalid_hashes legacy media row(s) have a missing or invalid hash; expected classic 32-character MD5 or 64-character SHA-256."
 fi
-
-bad_hashes="$(query "SELECT count(*) FROM blombooru_media WHERE hash IS NULL OR btrim(hash) !~ '^[0-9a-fA-F]{64}$';")"
-if [ "$bad_hashes" != "0" ]; then
-    fail "$bad_hashes legacy media row(s) have a missing or invalid SHA-256 hash; Blombooru-rs requires a 64-character hash for every media row."
+md5_rows="$(query "SELECT count(*) FROM blombooru_media WHERE btrim(hash) ~ '^[0-9a-fA-F]{32}$';")"
+if [ "$md5_rows" != "0" ] && [ -z "$CHECK_MEDIA_DIR" ]; then
+    fail "$md5_rows legacy media row(s) use classic MD5 hashes. Pass --media-dir /path/to/classic/media (or set MEDIA_DIR) so SHA-256 hashes can be computed from the original files."
 fi
 
 duplicate_paths="$(query "SELECT count(*) FROM (
@@ -286,11 +355,17 @@ check_legacy_files() {
 check_legacy_files
 
 if [ "$DRY_RUN" -eq 1 ]; then
+    if [ "$md5_rows" != "0" ]; then
+        printf 'Classic MD5 hashes: %s row(s) will be converted to SHA-256 during the real run\n' "$md5_rows"
+    fi
     printf 'Dry run complete; no changes made.\n'
     exit 0
 fi
 
-run_psql <<'SQL'
+prepare_hash_updates
+
+{
+cat <<'SQL'
 BEGIN;
 
 INSERT INTO users (id, username, password_hash, created_at, token_version)
@@ -363,6 +438,11 @@ SELECT
     parent_sort_position
 FROM blombooru_media;
 
+SQL
+if [ -n "$HASH_UPDATE_FILE" ]; then
+    cat "$HASH_UPDATE_FILE"
+fi
+cat <<'SQL'
 INSERT INTO media_tags (media_id, tag_id, implied, implied_by)
 SELECT media_id, tag_id, COALESCE(implied, false), implied_by
 FROM blombooru_media_tags;
@@ -455,9 +535,26 @@ FROM (
 WHERE counts.id = t.id
   AND t.post_count <> COALESCE(counts.n, 0);
 
-UPDATE app_settings
-SET data = jsonb_set(
-        jsonb_set(data, '{require_auth}', 'true'::jsonb, true),
+INSERT INTO app_settings (id, data, updated_at)
+VALUES (
+    1,
+    jsonb_build_object(
+        'require_auth', true,
+        'booru_configs', COALESCE((
+            SELECT jsonb_agg(jsonb_build_object(
+                'domain', domain,
+                'username', COALESCE(username, ''),
+                'api_key', api_key,
+                'has_api_key', COALESCE(api_key, '') <> ''
+            ) ORDER BY domain)
+            FROM blombooru_booru_config
+        ), '[]'::jsonb)
+    ),
+    now()
+)
+ON CONFLICT (id) DO UPDATE SET
+    data = jsonb_set(
+        jsonb_set(app_settings.data, '{require_auth}', 'true'::jsonb, true),
         '{booru_configs}',
         COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
@@ -470,13 +567,13 @@ SET data = jsonb_set(
         ), '[]'::jsonb),
         true
     ),
-    updated_at = now()
-WHERE id = 1;
+    updated_at = now();
 
 UPDATE catalog_revision SET rev = rev + 1 WHERE id = 1;
 
 COMMIT;
 SQL
+} | run_psql
 
 printf 'Migration complete. Target rows: %s\n' "$(query "SELECT json_build_object(
     'media', (SELECT count(*) FROM media),

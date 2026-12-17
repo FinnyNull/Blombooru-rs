@@ -228,9 +228,13 @@ sh deploy/migrate-from-python.sh             # copies rows and normalizes paths
 ```
 
 The script copies media rows, tags/AI tags, aliases, implications, albums,
-users and API keys without touching the legacy `blombooru_*` tables. Restart
-the app and log in with the old username/password; legacy PBKDF2 hashes are
-upgraded to Argon2 on first login. See `deploy/README-LINUX.md` (or
+users and API keys without touching the legacy `blombooru_*` tables. Pass
+`--media-dir /path/to/old/media` when the legacy database uses classic
+32-character MD5 media hashes (normal Blombooru databases); the script hashes
+the originals to SHA-256 for the Rust schema. Restart the app and log in with
+the old username/password; legacy PBKDF2 hashes are upgraded to Argon2 on first
+login. On a fresh install, the onboarding page's **Import Backup** panel can
+also restore a classic full backup ZIP. See `deploy/README-LINUX.md` (or
 `README-LINUX.md` in release packages) for connection options and details.
 
 ## Configuration

@@ -397,7 +397,9 @@ app once against an older database so its own column migrations run first.
 
 3. Dry-run and then run the migration (it auto-detects the
    `blombooru-postgres` Podman container; `PG_CONTAINER=NAME` and
-   `DATABASE_URL=...` are also supported):
+   `DATABASE_URL=...` are also supported). The `--media-dir` argument is
+   required for normal classic databases so their 32-character MD5 media
+   hashes can be converted to SHA-256 from the original files:
 
    ```bash
    sh migrate-from-python.sh --dry-run --media-dir /srv/blombooru/media
@@ -412,9 +414,11 @@ app once against an older database so its own column migrations run first.
 
 Legacy PBKDF2 password hashes upgrade to Argon2 on first login. The script
 copies media rows, tags/AI tags, aliases, implications, albums, users, API keys
-and booru configurations, normalizes `media/...` paths, and leaves the old
-tables untouched. Run **Generate Missing Thumbnails** afterwards if old
-thumbnails were not carried over. See `deploy/README-LINUX.md` for full details
+and booru configurations, normalizes `media/...` paths, converts MD5 media
+hashes to SHA-256, and leaves the old tables untouched. Run **Generate Missing
+Thumbnails** afterwards if old thumbnails were not carried over. On a fresh
+instance you can also restore a classic full backup ZIP from the onboarding
+page's **Import Backup** panel. See `deploy/README-LINUX.md` for full details
 and Docker Compose examples.
 
 ## 10. Updating to a new package

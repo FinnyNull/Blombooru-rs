@@ -300,12 +300,14 @@ sh migrate-from-python.sh --dry-run --media-dir /srv/blombooru/media
 sh migrate-from-python.sh           --media-dir /srv/blombooru/media
 ```
 
-From a source checkout use `sh deploy/migrate-from-python.sh` instead. The
-optional `--media-dir` check verifies every normalized original path exists
-under that directory and reports missing files without aborting. `--dry-run`
-prints row and file counts only. The script refuses to write into non-empty
-Rust tables and wraps the copy in one transaction, so a failed run leaves the
-target untouched.
+From a source checkout use `sh deploy/migrate-from-python.sh` instead. Plain
+Blombooru databases store 32-character MD5 media hashes, while Blombooru-rs
+uses SHA-256; the script therefore needs `--media-dir` for these databases and
+hashes every original file (missing originals abort the migration). The same
+directory is also checked for all normalized paths. `--dry-run` prints row and
+file counts without hashing or changing anything. The script refuses to write
+into non-empty Rust tables and wraps the copy in one transaction, so a failed
+run leaves the target untouched.
 
 Connection selection, first match wins:
 
@@ -342,7 +344,10 @@ you have verified the library and want to reclaim space you can drop them or
 recreate the database. The old Python `data/settings.json` appearance settings
 are not imported (defaults apply; the external booru configurations are
 imported). Copy `data/custom_themes`, `data/custom_backgrounds` or model files
-manually if needed.
+manually if needed. On a fresh instance you can alternatively use the
+**Import Backup** panel on the onboarding page to restore a classic full
+backup ZIP; the database copy script above is still recommended for large
+libraries because the HTTP importer keeps the archive in memory.
 
 ## Podman without Compose
 

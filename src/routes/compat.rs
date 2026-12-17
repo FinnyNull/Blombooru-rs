@@ -1274,13 +1274,14 @@ async fn handle(
             .trim_start_matches("/admin/custom-themes/")
             .trim_end_matches("/export");
         let content = crate::custom_themes::export(state, id)?;
+        let filename = format!("attachment; filename=\"{id}.blombooru-theme\"");
         return Ok((
             [
-                (axum::http::header::CONTENT_TYPE, "application/json"),
                 (
-                    axum::http::header::CONTENT_DISPOSITION,
-                    "attachment; filename=\"theme.blombooru-theme\"",
+                    axum::http::header::CONTENT_TYPE,
+                    "application/zip".to_owned(),
                 ),
+                (axum::http::header::CONTENT_DISPOSITION, filename),
             ],
             content,
         )
@@ -1883,6 +1884,7 @@ async fn restore_custom_background_settings(
     state: &AppState,
     bytes: &Bytes,
     filtered: &mut serde_json::Map<String, Value>,
+    legacy_media_ids: &HashMap<String, i64>,
 ) -> bool {
     use crate::custom_background::{
         is_valid_background_filename, sanitize_custom_background,
@@ -1952,16 +1954,20 @@ async fn restore_custom_background_settings(
     if !file_restored {
         bg.insert("uploaded_filename".into(), Value::Null);
         if let Some(hash) = media_hash {
-            let media_id = if let Some(pool) = state.inner.pool.as_ref() {
-                sqlx::query_scalar::<_, i64>("SELECT id FROM media WHERE hash = $1 LIMIT 1")
-                    .bind(hash)
+            let key = hash.trim().to_ascii_lowercase();
+            let mut media_id = legacy_media_ids.get(&key).copied();
+            if media_id.is_none() {
+                if let Some(pool) = state.inner.pool.as_ref() {
+                    media_id = sqlx::query_scalar::<_, i64>(
+                        "SELECT id FROM media WHERE hash = $1 LIMIT 1",
+                    )
+                    .bind(&hash)
                     .fetch_optional(pool)
                     .await
                     .ok()
-                    .flatten()
-            } else {
-                None
-            };
+                    .flatten();
+                }
+            }
             bg.insert(
                 "media_id".into(),
                 media_id.map(|id| json!(id)).unwrap_or(Value::Null),
@@ -1979,14 +1985,12 @@ async fn restore_custom_background_settings(
     file_restored
 }
 
-async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value> {
+pub(crate) async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value> {
     if !bytes.starts_with(b"PK") {
         return Err(AppError::BadRequest(
             "Full backups must be ZIP archives".into(),
         ));
     }
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.as_ref()))
-        .map_err(|error| AppError::BadRequest(format!("Invalid backup ZIP: {error}")))?;
     let backup = zip_entry(bytes, "backup.json", MAX_ZIP_ENTRY_BYTES)
         .and_then(|value| serde_json::from_slice::<Value>(&value).ok())
         .unwrap_or(json!({}));
@@ -2021,13 +2025,111 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
         tags_stats = import_tags_csv(state, &Bytes::from(csv.into_bytes())).await?;
     }
 
+    let media_list = backup
+        .get("media")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let media_outcome =
+        crate::backup_import::import_media_archive(state, bytes.as_ref(), &media_list).await?;
+    let media_stats = json!({
+        "imported": media_outcome.imported,
+        "skipped": media_outcome.skipped,
+        "total": media_outcome.total,
+    });
+
+    let albums_list = backup
+        .get("albums")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let album_stats =
+        crate::backup_import::import_albums(state, &albums_list, &media_outcome.legacy_media_ids)
+            .await?;
+
+    let implications_list = backup
+        .get("tag_implications")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let implications_stats =
+        crate::backup_import::import_tag_implications(state, &implications_list).await?;
+
+    let mut themes_imported = 0usize;
+    let theme_meta = backup
+        .get("custom_themes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    {
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes.as_ref()))
+            .map_err(|error| AppError::BadRequest(format!("Invalid backup ZIP: {error}")))?;
+        for index in 0..archive.len() {
+            let mut file = archive
+                .by_index(index)
+                .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry: {error}")))?;
+            let name = file
+                .name()
+                .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry name: {error}")))?
+                .to_string();
+            if !name.starts_with("custom_themes/") || !name.ends_with(".css") {
+                continue;
+            }
+            let id = std::path::Path::new(&name)
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .unwrap_or("theme")
+                .to_owned();
+            const MAX_IMPORTED_CSS_BYTES: u64 = 1024 * 1024;
+            let mut css = String::new();
+            (&mut file)
+                .take(MAX_IMPORTED_CSS_BYTES + 1)
+                .read_to_string(&mut css)?;
+            if css.len() as u64 > MAX_IMPORTED_CSS_BYTES {
+                return Err(AppError::PayloadTooLarge);
+            }
+            let meta = theme_meta.iter().find(|theme| {
+                theme.get("id").and_then(Value::as_str) == Some(id.as_str())
+                    || theme.get("name").and_then(Value::as_str) == Some(id.as_str())
+            });
+            let theme_name = meta
+                .and_then(|theme| theme.get("name").and_then(Value::as_str))
+                .unwrap_or(id.as_str());
+            let is_dark = meta
+                .and_then(|theme| theme.get("is_dark").and_then(Value::as_bool))
+                .unwrap_or(true);
+            let backup_theme_id = meta
+                .and_then(|theme| theme.get("backup_theme_id"))
+                .cloned()
+                .filter(|value| !value.is_null())
+                .unwrap_or(Value::Null);
+            crate::custom_themes::upsert(
+                state,
+                Some(&id),
+                &json!({
+                    "name": theme_name,
+                    "is_dark": is_dark,
+                    "backup_theme_id": backup_theme_id,
+                }),
+                Some(&css),
+            )
+            .await?;
+            themes_imported += 1;
+        }
+    }
+
+    let settings_keys = backup
+        .get("settings")
+        .and_then(Value::as_object)
+        .map(|map| map.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
     let mut custom_bg_file_restored = false;
     let mut settings_imported = false;
+    let mut settings_changed = false;
+    let mut current = state.inner.settings.read().await.clone();
     if let Some(settings) = backup.get("settings").and_then(Value::as_object) {
         settings_imported = true;
-        let mut current = state.inner.settings.read().await.clone();
-        // `SettingsUpdate` flattens unknown keys into `extra`, so the secrets
-        // and connection settings must be removed before deserializing.
+        settings_changed = true;
         let mut filtered = settings.clone();
         for key in [
             "secret_key",
@@ -2038,9 +2140,13 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
         ] {
             filtered.remove(key);
         }
-        // Restore an uploaded standalone wallpaper (or map media_hash -> media_id).
-        custom_bg_file_restored =
-            restore_custom_background_settings(state, bytes, &mut filtered).await;
+        custom_bg_file_restored = restore_custom_background_settings(
+            state,
+            bytes,
+            &mut filtered,
+            &media_outcome.legacy_media_ids,
+        )
+        .await;
         if let Ok(update) =
             serde_json::from_value::<crate::settings::SettingsUpdate>(Value::Object(filtered))
         {
@@ -2051,6 +2157,63 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
             &mut current,
             settings.contains_key("custom_background"),
         )?;
+    }
+
+    let mut booru_imported = 0usize;
+    if let Some(items) = backup.get("booru_config").and_then(Value::as_array) {
+        if !items.is_empty() {
+            let mut configs = current
+                .extra
+                .get("booru_configs")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for item in items {
+                let Some(domain) = item
+                    .get("domain")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                else {
+                    continue;
+                };
+                let username = item
+                    .get("username")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                let api_key = item
+                    .get("api_key")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let has_api_key = api_key.as_deref().is_some_and(|key| !key.is_empty());
+                let entry = json!({
+                    "domain": domain,
+                    "username": username,
+                    "api_key": api_key,
+                    "has_api_key": has_api_key,
+                });
+                configs.retain(|existing| {
+                    existing
+                        .get("domain")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        != Some(domain)
+                });
+                configs.push(entry);
+                booru_imported += 1;
+            }
+            if booru_imported > 0 {
+                current
+                    .extra
+                    .insert("booru_configs".into(), Value::Array(configs));
+                settings_changed = true;
+            }
+        }
+    }
+
+    if settings_changed {
         if state.inner.demo_mode {
             crate::demo::save_settings(&state.inner.config.data_dir, &current)?;
         } else if let Some(pool) = state.inner.pool.as_ref() {
@@ -2059,88 +2222,18 @@ async fn import_full_backup(state: &AppState, bytes: &Bytes) -> AppResult<Value>
         *state.inner.settings.write().await = current;
     }
 
-    let mut themes_imported = 0usize;
-    for index in 0..archive.len() {
-        let mut file = archive
-            .by_index(index)
-            .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry: {error}")))?;
-        let name = file
-            .name()
-            .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry name: {error}")))?
-            .to_string();
-        if !name.starts_with("custom_themes/") || !name.ends_with(".css") {
-            continue;
-        }
-        let id = std::path::Path::new(&name)
-            .file_stem()
-            .and_then(|value| value.to_str())
-            .unwrap_or("theme")
-            .to_owned();
-        const MAX_IMPORTED_CSS_BYTES: u64 = 1024 * 1024;
-        let mut css = String::new();
-        (&mut file)
-            .take(MAX_IMPORTED_CSS_BYTES + 1)
-            .read_to_string(&mut css)?;
-        if css.len() as u64 > MAX_IMPORTED_CSS_BYTES {
-            return Err(AppError::PayloadTooLarge);
-        }
-        crate::custom_themes::upsert(
-            state,
-            Some(&id),
-            &json!({ "name": id, "is_dark": true, "backup_theme_id": "default_dark" }),
-            Some(&css),
-        )
-        .await?;
-        themes_imported += 1;
-    }
-
-    let mut media_imported = 0usize;
-    let original = state.inner.config.media_dir.join("original");
-    std::fs::create_dir_all(&original)?;
-    for index in 0..archive.len() {
-        let mut file = archive
-            .by_index(index)
-            .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry: {error}")))?;
-        let name = file
-            .name()
-            .map_err(|error| AppError::BadRequest(format!("Invalid ZIP entry name: {error}")))?
-            .to_string();
-        if !name.starts_with("media/") || name.ends_with('/') {
-            continue;
-        }
-        let filename = std::path::Path::new(&name)
-            .file_name()
-            .and_then(|value| value.to_str())
-            .unwrap_or("media");
-        let target = original.join(filename);
-        let max_bytes = state.inner.config.max_upload_mb.saturating_mul(1024 * 1024);
-        let mut output = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&target)
-            .map_err(|_| AppError::Conflict(format!("Refusing to overwrite {filename}")))?;
-        let mut limited = (&mut file).take(max_bytes + 1);
-        let copied = std::io::copy(&mut limited, &mut output)?;
-        drop(output);
-        if copied > max_bytes {
-            let _ = std::fs::remove_file(&target);
-            return Err(AppError::PayloadTooLarge);
-        }
-        media_imported += 1;
-    }
-
     Ok(json!({
         "message": "Import completed successfully",
         "stats": {
             "tags": tags_stats,
-            "media": { "imported": media_imported, "skipped": 0, "total": media_imported },
-            "albums": { "albums_created": 0, "albums_existing": 0, "links_created": 0 },
-            "tag_implications": { "imported": 0, "skipped": 0 },
-            "booru_config": { "imported": 0 },
+            "media": media_stats,
+            "albums": album_stats,
+            "tag_implications": implications_stats,
+            "booru_config": { "imported": booru_imported },
             "custom_themes": { "imported": themes_imported },
             "settings": {
                 "imported": settings_imported,
-                "keys": backup.get("settings").and_then(Value::as_object).map(|map| map.keys().cloned().collect::<Vec<_>>()).unwrap_or_default(),
+                "keys": settings_keys,
                 "custom_background_file_restored": custom_bg_file_restored
             }
         }

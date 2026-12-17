@@ -1,11 +1,15 @@
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use chrono::Utc;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use zip::write::SimpleFileOptions;
+use zip::CompressionMethod;
 
 const MAX_CSS_BYTES: usize = 50 * 1024;
 
@@ -197,16 +201,44 @@ pub async fn delete(state: &AppState, id: &str) -> AppResult<()> {
     save_meta(&dir, &meta)
 }
 
-pub fn export(state: &AppState, id: &str) -> AppResult<String> {
+pub fn export(state: &AppState, id: &str) -> AppResult<Vec<u8>> {
     let id = checked_id(id)?;
-    let name = load_meta(&theme_dir(state))
-        .get(id)
-        .and_then(|entry| entry["name"].as_str())
+    let meta = load_meta(&theme_dir(state));
+    let entry = meta.get(id);
+    let name = entry
+        .and_then(|value| value["name"].as_str())
         .unwrap_or(id)
         .to_owned();
+    let is_dark = entry
+        .and_then(|value| value["is_dark"].as_bool())
+        .unwrap_or(false);
     let css = std::fs::read_to_string(theme_dir(state).join(format!("{id}.css")))
         .map_err(|_| AppError::NotFound)?;
-    Ok(json!({ "name": name, "css": css, "is_dark": false }).to_string())
+    let manifest = json!({
+        "name": name,
+        "is_dark": is_dark,
+        "exported_at": Utc::now().to_rfc3339(),
+        "app_version": env!("CARGO_PKG_VERSION"),
+    });
+    let mut output = Cursor::new(Vec::new());
+    {
+        let mut archive = zip::ZipWriter::new(&mut output);
+        let options = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Deflated)
+            .unix_permissions(0o644);
+        archive
+            .start_file("theme.css", options)
+            .map_err(|error| AppError::Internal(format!("Theme bundle error: {error}")))?;
+        archive.write_all(css.as_bytes())?;
+        archive
+            .start_file("theme.json", options)
+            .map_err(|error| AppError::Internal(format!("Theme bundle error: {error}")))?;
+        archive.write_all(serde_json::to_string_pretty(&manifest)?.as_bytes())?;
+        archive
+            .finish()
+            .map_err(|error| AppError::Internal(format!("Theme bundle error: {error}")))?;
+    }
+    Ok(output.into_inner())
 }
 
 #[cfg(test)]

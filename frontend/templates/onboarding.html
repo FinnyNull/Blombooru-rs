@@ -13,7 +13,7 @@
     <div class="surface p-8 border">
         <h1 class="text-xl font-bold mb-4">{{ t('onboarding.welcome') | replace('{app_name}', app_name) }}</h1>
         <p class="text-xs text-secondary mb-6">{{ t('onboarding.setup_intro') }}</p>
-        <p class="text-xs text-secondary mb-6">Database and Redis settings are configured by the Podman environment. Backup import is not available in the Rust port yet.</p>
+        <p class="text-xs text-secondary mb-6">Database and Redis settings are configured by the Podman environment.</p>
 
         <div id="error-message" style="display: none;" class="bg-danger tag-text p-3 mb-4 text-xs"></div>
         <div id="success-message" style="display: none;" class="bg-success tag-text p-3 mb-4 text-xs"></div>
@@ -127,7 +127,7 @@
             </div>
 
             <!-- Collapsible Import Backup Dropdown Section -->
-            <div class="border bg" style="display: none;">
+            <div class="border bg">
                 <button type="button" id="toggle-backup-section"
                     class="w-full p-3 flex justify-between items-center text-left text-xs font-bold hover:text-primary transition-colors cursor-pointer select-none">
                     <span id="backup-dropdown-title">{{ t('admin.backup.import_backup') }}</span>

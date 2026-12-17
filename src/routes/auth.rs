@@ -7,12 +7,12 @@ use crate::error::{AppError, AppResult};
 use crate::models::{LoginRequest, OnboardingRequest, TokenResponse};
 use crate::settings::SettingsUpdate;
 use crate::state::AppState;
-use axum::extract::{ConnectInfo, Query, State};
+use axum::extract::{ConnectInfo, Multipart, Query, State};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
@@ -21,6 +21,10 @@ pub fn router() -> axum::Router<AppState> {
     axum::Router::new()
         .route("/admin/first-run", axum::routing::get(first_run))
         .route("/admin/onboarding", axum::routing::post(onboarding))
+        .route(
+            "/admin/onboarding/import",
+            axum::routing::post(onboarding_import),
+        )
         .route("/admin/login", axum::routing::post(login))
         .route("/admin/logout", axum::routing::post(logout))
         .route(
@@ -68,11 +72,10 @@ async fn first_run(State(state): State<AppState>) -> Json<serde_json::Value> {
     Json(json!({ "first_run": state.inner.onboarding_required.load(Ordering::Relaxed) }))
 }
 
-async fn onboarding(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(payload): Json<OnboardingRequest>,
-) -> AppResult<Response> {
+async fn perform_onboarding(
+    state: &AppState,
+    payload: &OnboardingRequest,
+) -> AppResult<crate::models::User> {
     if !state.inner.onboarding_required.load(Ordering::Relaxed) {
         return Err(AppError::Conflict(
             "Setup has already been completed".into(),
@@ -144,21 +147,84 @@ async fn onboarding(
         Ordering::SeqCst,
         Ordering::SeqCst,
     );
-    let token = create_token(&state, &user.username, user.token_version)?;
-    let mut response = (
-        StatusCode::OK,
-        Json(json!({ "message_key": "notifications.admin.onboarding_completed" })),
-    )
-        .into_response();
+    Ok(user)
+}
+
+fn onboarding_response(
+    state: &AppState,
+    headers: &HeaderMap,
+    user: &crate::models::User,
+    body: serde_json::Value,
+) -> AppResult<Response> {
+    let token = create_token(state, &user.username, user.token_version)?;
+    let mut response = (StatusCode::OK, Json(body)).into_response();
     add_set_cookie(
         &mut response,
-        session_cookie(&token, secure_cookies(&state, &headers)),
+        session_cookie(&token, secure_cookies(state, headers)),
     );
     add_set_cookie(
         &mut response,
-        admin_mode_cookie(true, secure_cookies(&state, &headers)),
+        admin_mode_cookie(true, secure_cookies(state, headers)),
     );
     Ok(response)
+}
+
+async fn onboarding(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<OnboardingRequest>,
+) -> AppResult<Response> {
+    let user = perform_onboarding(&state, &payload).await?;
+    onboarding_response(
+        &state,
+        &headers,
+        &user,
+        json!({ "message_key": "notifications.admin.onboarding_completed" }),
+    )
+}
+
+async fn onboarding_import(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> AppResult<Response> {
+    let mut data = None;
+    let mut file = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|error| AppError::BadRequest(format!("Invalid onboarding upload: {error}")))?
+    {
+        match field.name() {
+            Some("data") => {
+                data = Some(field.text().await.map_err(|error| {
+                    AppError::BadRequest(format!("Invalid onboarding data: {error}"))
+                })?);
+            }
+            Some("file") => {
+                file = Some(field.bytes().await.map_err(|error| {
+                    AppError::BadRequest(format!("Could not read backup file: {error}"))
+                })?);
+            }
+            _ => {}
+        }
+    }
+    let data = data.ok_or_else(|| AppError::BadRequest("Missing onboarding data field".into()))?;
+    let file = file.ok_or_else(|| AppError::BadRequest("Missing backup file field".into()))?;
+    let payload: OnboardingRequest = serde_json::from_str(&data)
+        .map_err(|error| AppError::BadRequest(format!("Invalid onboarding data: {error}")))?;
+    let user = perform_onboarding(&state, &payload).await?;
+    let imported = crate::routes::compat::import_full_backup(&state, &file).await?;
+    let stats = imported.get("stats").cloned().unwrap_or(Value::Null);
+    onboarding_response(
+        &state,
+        &headers,
+        &user,
+        json!({
+            "message_key": "notifications.admin.onboarding_completed",
+            "stats": stats
+        }),
+    )
 }
 
 fn dummy_password_hash() -> &'static str {

@@ -11,10 +11,22 @@ All notable changes to this project are documented here. The format follows
 - `migrate-from-python.sh` (in `deploy/`, included in release packages)
   migrates an upstream Python Blombooru PostgreSQL database into the Rust
   schema, preserving media rows, tags and AI tags, aliases, implications,
-  albums, users and API keys while normalizing legacy `media/...` paths.
-  Supports `--dry-run` and an optional original-file existence check.
+  albums, users and API keys while normalizing legacy `media/...` paths and
+  converting classic MD5 media hashes to SHA-256 from the original files.
+  Supports `--dry-run` and an original-file existence check.
 - Login accepts legacy Python PBKDF2-SHA256 password hashes and transparently
   upgrades them to Argon2 after the first successful login.
+- Full backup import now restores classic/Rust media rows (SHA-256 hashes,
+  paths, metadata, tags and implied tags), parent/child links, albums and
+  hierarchy, tag implications, booru configurations and custom theme metadata,
+  and the onboarding page can restore a full backup ZIP directly.
+
+### Fixed
+
+- Custom theme export now produces a classic-compatible `.blombooru-theme` ZIP
+  bundle (`theme.css` + `theme.json`) with the real `is_dark` value.
+- Tag implication list/expand/backfill endpoints no longer fail with a 503
+  JSON/TEXT decode mismatch when implications exist.
 
 ## [0.1.34] - 2026-12-17
 

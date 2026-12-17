@@ -398,9 +398,15 @@ async fn custom_themes_and_job_registry_work() {
     let themes = crate::custom_themes::list(&state).await;
     assert_eq!(themes.len(), 1);
     let id = themes[0]["id"].as_str().unwrap().to_owned();
-    assert!(crate::custom_themes::export(&state, &id)
-        .unwrap()
-        .contains("color: red"));
+    let bundle = crate::custom_themes::export(&state, &id).unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bundle)).unwrap();
+    let mut css = String::new();
+    std::io::Read::read_to_string(&mut archive.by_name("theme.css").unwrap(), &mut css).unwrap();
+    assert!(css.contains("color: red"));
+    let manifest: serde_json::Value =
+        serde_json::from_reader(archive.by_name("theme.json").unwrap()).unwrap();
+    assert_eq!(manifest["name"], "My Theme");
+    assert_eq!(manifest["is_dark"], true);
     crate::custom_themes::delete(&state, &id).await.unwrap();
     assert!(crate::custom_themes::list(&state).await.is_empty());
 

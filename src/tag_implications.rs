@@ -84,10 +84,10 @@ async fn implication_json(pool: &sqlx::PgPool, id: i64) -> AppResult<Value> {
         "SELECT COALESCE((ti.target_tag_patterns::text), '[]'), \
          COALESCE((SELECT json_agg(json_build_object('id', t.id, 'name', t.name, \
              'category', t.category::text, 'rating', COALESCE(t.rating::text, 'none'))) \
-             FROM implication_targets x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]'), \
+             FROM implication_targets x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]'::json)::text, \
          COALESCE((SELECT json_agg(json_build_object('id', t.id, 'name', t.name, \
              'category', t.category::text, 'rating', COALESCE(t.rating::text, 'none'))) \
-             FROM implication_implied x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]') \
+             FROM implication_implied x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]'::json)::text \
          FROM tag_implications ti WHERE ti.id = $1",
     )
     .bind(id)
@@ -112,8 +112,8 @@ pub async fn list(
     let pool = state.inner.pool.as_ref().ok_or(AppError::NotFound)?;
     let rows = sqlx::query_as::<_, (i64, String, String, String)>(
         "SELECT ti.id, COALESCE(ti.target_tag_patterns::text, '[]'), \
-         COALESCE((SELECT json_agg(t.name) FROM implication_targets x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]'), \
-         COALESCE((SELECT json_agg(t.name) FROM implication_implied x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]') \
+         COALESCE((SELECT json_agg(t.name) FROM implication_targets x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]'::json)::text, \
+         COALESCE((SELECT json_agg(t.name) FROM implication_implied x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]'::json)::text \
          FROM tag_implications ti ORDER BY ti.id DESC",
     )
     .fetch_all(pool)
@@ -248,8 +248,8 @@ async fn rules(state: &AppState) -> AppResult<Vec<Rule>> {
     let pool = state.inner.pool.as_ref().ok_or(AppError::NotFound)?;
     let rows = sqlx::query_as::<_, (String, String, String)>(
         "SELECT COALESCE(ti.target_tag_patterns::text, '[]'), \
-         COALESCE((SELECT json_agg(t.name) FROM implication_targets x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]'), \
-         COALESCE((SELECT json_agg(t.name) FROM implication_implied x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]') \
+         COALESCE((SELECT json_agg(t.name) FROM implication_targets x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]'::json)::text, \
+         COALESCE((SELECT json_agg(t.name) FROM implication_implied x JOIN tags t ON t.id = x.tag_id WHERE x.implication_id = ti.id), '[]'::json)::text \
          FROM tag_implications ti",
     )
     .fetch_all(pool)
@@ -337,7 +337,7 @@ pub async fn simulate_apply_all(state: &AppState, handle: Option<&JobHandle>) ->
     let pool = state.inner.pool.as_ref().ok_or(AppError::NotFound)?;
     let rules = rules(state).await?;
     let rows = sqlx::query_as::<_, (i64, String)>(
-        "SELECT m.id, COALESCE((SELECT json_agg(t.name) FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.media_id = m.id), '[]') \
+        "SELECT m.id, COALESCE((SELECT json_agg(t.name) FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.media_id = m.id), '[]'::json)::text \
          FROM media m",
     )
     .fetch_all(pool)
@@ -371,7 +371,7 @@ pub async fn backfill(state: &AppState, handle: Option<&JobHandle>) -> AppResult
     let pool = state.inner.pool.as_ref().ok_or(AppError::NotFound)?;
     let rules = rules(state).await?;
     let rows = sqlx::query_as::<_, (i64, String)>(
-        "SELECT m.id, COALESCE((SELECT json_agg(t.name) FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.media_id = m.id), '[]') \
+        "SELECT m.id, COALESCE((SELECT json_agg(t.name) FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.media_id = m.id), '[]'::json)::text \
          FROM media m",
     )
     .fetch_all(pool)
@@ -432,7 +432,7 @@ pub async fn simulate_apply_aliases(
     .await?;
     let alias_map: std::collections::HashMap<String, String> = aliases.into_iter().collect();
     let rows = sqlx::query_as::<_, (i64, String)>(
-        "SELECT m.id, COALESCE((SELECT json_agg(t.name) FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.media_id = m.id), '[]') \
+        "SELECT m.id, COALESCE((SELECT json_agg(t.name) FROM media_tags mt JOIN tags t ON t.id = mt.tag_id WHERE mt.media_id = m.id), '[]'::json)::text \
          FROM media m",
     )
     .fetch_all(pool).await?;
