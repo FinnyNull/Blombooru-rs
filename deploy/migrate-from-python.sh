@@ -115,15 +115,34 @@ elif command -v podman >/dev/null 2>&1 && podman container exists blombooru-post
     RUNTIME=podman
     CONN_MODE=container
 elif command -v docker >/dev/null 2>&1; then
-    detected="$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E '(^|[-_])db[-_]1$|blombooru.*(postgres|db)' | head -n 1 || true)"
-    if [ -n "$detected" ]; then
-        PG_CONTAINER="$detected"
-        RUNTIME=docker
-        CONN_MODE=container
-    elif command -v psql >/dev/null 2>&1; then
-        CONN_MODE=host
+    if ! docker_ps_output="$(docker ps --format '{{.Names}}|{{.Image}}' 2>&1)"; then
+        if command -v psql >/dev/null 2>&1; then
+            CONN_MODE=host
+        else
+            fail "docker is installed but cannot list containers: $(printf '%s' "$docker_ps_output" | head -n 1). Check that the Docker daemon is running and your user can access it, or set PG_CONTAINER/CONTAINER_RUNTIME or DATABASE_URL."
+        fi
     else
-        fail "no PostgreSQL container or psql client found; set PG_CONTAINER or DATABASE_URL"
+        detected="$(printf '%s\n' "$docker_ps_output" | cut -d'|' -f1 | grep -E '(^|[-_])db[-_]1$|blombooru.*(postgres|db)' | head -n 1 || true)"
+        if [ -n "$detected" ]; then
+            PG_CONTAINER="$detected"
+            RUNTIME=docker
+            CONN_MODE=container
+        else
+            pg_candidates="$(printf '%s\n' "$docker_ps_output" | awk -F'|' 'tolower($1) ~ /postgres/ || tolower($2) ~ /postgres/ {print $1}')"
+            pg_count="$(printf '%s\n' "$pg_candidates" | grep -c . || true)"
+            if [ "$pg_count" = "1" ]; then
+                PG_CONTAINER="$pg_candidates"
+                RUNTIME=docker
+                CONN_MODE=container
+            elif [ "$pg_count" -gt 1 ]; then
+                fail "multiple PostgreSQL containers are running: $(printf '%s' "$pg_candidates" | tr '\n' ' '). Set PG_CONTAINER to the container holding the old Blombooru database and CONTAINER_RUNTIME=docker."
+            elif command -v psql >/dev/null 2>&1; then
+                CONN_MODE=host
+            else
+                running_names="$(printf '%s\n' "$docker_ps_output" | cut -d'|' -f1 | grep . | tr '\n' ' ' || true)"
+                fail "no PostgreSQL container or psql client found (running containers: ${running_names:-none}). Set PG_CONTAINER=NAME CONTAINER_RUNTIME=docker, or set DATABASE_URL=postgres://..."
+            fi
+        fi
     fi
 elif command -v psql >/dev/null 2>&1; then
     CONN_MODE=host
