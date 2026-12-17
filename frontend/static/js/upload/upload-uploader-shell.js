@@ -846,6 +846,14 @@ class UploadUploaderShell {
         }
     }
 
+    async addScannedFiles(filePaths, options = {}) {
+        if (this.isAborted()) {
+            return null;
+        }
+        const signal = options.signal || this.uploadAbortController?.signal;
+        return await this.session.addUntrackedFiles(filePaths, { ...options, signal });
+    }
+
     async addBooruImport(file, metadata, options = {}) {
         if (this.isAborted()) {
             return null;

@@ -5,6 +5,9 @@ class AdminContent {
         this.scanAbortController = null;
         this._scanOriginalText = null;
         this.registerMaintenanceJobs();
+        window.setTimeout(() => {
+            this.resumePendingScan();
+        }, 0);
     }
 
     registerMaintenanceJobs() {
@@ -356,6 +359,7 @@ class AdminContent {
             this.scanAbortController.abort();
             this.scanAbortController = null;
         }
+        this._clearScanResume();
         this.isScanning = false;
         const scanBtn = document.getElementById('scan-media-btn');
         if (scanBtn && this._scanOriginalText) {
@@ -364,20 +368,176 @@ class AdminContent {
         }
     }
 
+    _readScanResume() {
+        try {
+            const raw = window.localStorage.getItem(UploadSession.SCAN_RESUME_KEY);
+            if (!raw) return null;
+            const state = JSON.parse(raw);
+            if (!state || typeof state !== 'object' || typeof state.sessionId !== 'string' || !state.sessionId ||
+                !Array.isArray(state.remaining) || state.remaining.some(path => typeof path !== 'string')) {
+                window.localStorage.removeItem(UploadSession.SCAN_RESUME_KEY);
+                return null;
+            }
+            return state;
+        } catch (error) {
+            try {
+                window.localStorage.removeItem(UploadSession.SCAN_RESUME_KEY);
+            } catch (e) {
+            }
+            return null;
+        }
+    }
+
+    _writeScanResume(state) {
+        try {
+            window.localStorage.setItem(UploadSession.SCAN_RESUME_KEY, JSON.stringify(state));
+        } catch (error) {
+        }
+    }
+
+    _clearScanResume() {
+        try {
+            window.localStorage.removeItem(UploadSession.SCAN_RESUME_KEY);
+        } catch (error) {
+        }
+    }
+
+    _showScanResultsNotification({ loadedCount, queuedCount, duplicateCount, skippedCount }) {
+        const messages = [];
+        if (loadedCount > 0) {
+            messages.push(window.i18n.t('admin.messages.scan_loaded', { count: loadedCount }));
+        }
+        if (queuedCount > 0) {
+            messages.push(window.i18n.t('admin.messages.scan_queued', { count: queuedCount }));
+        }
+        if (duplicateCount > 0) {
+            messages.push(window.i18n.t('upload.progress.duplicates_skipped', { count: duplicateCount }));
+        }
+        if (skippedCount > 0) {
+            messages.push(window.i18n.t('admin.messages.scan_skipped', { count: skippedCount }));
+        }
+        if (loadedCount > 0) {
+            messages.push('\n' + window.i18n.t('admin.messages.scan_ready_hint'));
+        }
+
+        const message = messages.join('\n');
+        const notificationType = loadedCount > 0 ? 'success' : ((duplicateCount > 0 || queuedCount > 0) ? 'info' : 'warning');
+        app.showNotification(message, notificationType);
+    }
+
+    async _processScanBatches(uploader, signal, scanBtn, state) {
+        const batchSize = 25;
+        const total = state.total || state.remaining.length;
+        const counts = {
+            loadedCount: state.loadedCount || 0,
+            queuedCount: state.queuedCount || 0,
+            duplicateCount: state.duplicateCount || 0,
+            skippedCount: state.skippedCount || 0,
+        };
+        const remaining = state.remaining.slice();
+        const baseState = {
+            sessionId: state.sessionId,
+            total: total,
+        };
+        let systemicError = false;
+        let aborted = false;
+
+        while (remaining.length > 0) {
+            if (signal.aborted || uploader.isAborted?.()) {
+                aborted = true;
+                break;
+            }
+
+            const pending = [];
+            while (remaining.length > 0 && pending.length < batchSize) {
+                const filePath = remaining.shift();
+                if (uploader.isFileQueued(filePath)) {
+                    counts.queuedCount++;
+                } else {
+                    pending.push(filePath);
+                }
+            }
+
+            if (pending.length > 0) {
+                if (scanBtn) {
+                    scanBtn.textContent = window.i18n.t('admin.messages.scan_progress', {
+                        current: Math.min(counts.loadedCount + 1, total),
+                        total: total,
+                    });
+                }
+                try {
+                    const response = await uploader.addScannedFiles(pending, { signal });
+                    if (signal.aborted || uploader.isAborted?.()) {
+                        aborted = true;
+                        break;
+                    }
+                    const results = Array.isArray(response?.results) ? response.results : null;
+                    if (results) {
+                        results.forEach((entry) => {
+                            if (!entry) {
+                                counts.skippedCount++;
+                            } else if (entry.status === 'added') {
+                                counts.loadedCount++;
+                            } else if (entry.status === 'duplicate') {
+                                counts.duplicateCount++;
+                            } else {
+                                counts.skippedCount++;
+                            }
+                        });
+                    } else {
+                        const addedCount = Array.isArray(response?.items) ? response.items.length : 0;
+                        counts.loadedCount += addedCount;
+                        counts.skippedCount += Math.max(0, pending.length - addedCount);
+                    }
+                } catch (error) {
+                    if (error?.name === 'AbortError' || signal.aborted || uploader.isAborted?.()) {
+                        aborted = true;
+                        break;
+                    }
+                    console.error('Error loading scanned files batch:', error);
+                    if (uploader.isSystemicError?.(error)) {
+                        systemicError = true;
+                        remaining.unshift(...pending);
+                    } else {
+                        counts.skippedCount += pending.length;
+                    }
+                }
+            }
+
+            if (signal.aborted || uploader.isAborted?.()) {
+                aborted = true;
+                break;
+            }
+            this._writeScanResume({
+                ...baseState,
+                remaining: remaining.slice(),
+                ...counts,
+            });
+            if (systemicError) {
+                break;
+            }
+        }
+
+        return { ...counts, total, systemicError, aborted };
+    }
+
     async scanMedia() {
+        if (this.isScanning) return;
         const scanBtn = document.getElementById('scan-media-btn');
         const originalText = scanBtn.textContent;
         this._scanOriginalText = originalText;
         this.isScanning = true;
-        this.scanAbortController = new AbortController();
-        const signal = this.scanAbortController.signal;
+        const controller = new AbortController();
+        this.scanAbortController = controller;
+        const signal = controller.signal;
 
         scanBtn.disabled = true;
         scanBtn.textContent = window.i18n.t('admin.actions.scanning');
 
         try {
             const result = await app.apiCall('/api/admin/scan-media', {
-                method: 'POST'
+                method: 'POST',
+                signal: signal,
             });
 
             if (signal.aborted || (window.uploaderInstance?.isAborted?.())) {
@@ -411,74 +571,32 @@ class AdminContent {
                 return;
             }
 
-            // Fetch and add each file to the uploader
-            let loadedCount = 0;
-            let queuedCount = 0;
-            let duplicateCount = 0;
-            let skippedCount = 0;
-
-            for (const filePath of result.files) {
-                if (signal.aborted || uploader.isAborted?.()) {
-                    break;
-                }
-                try {
-                    // Check if file is already in the upload queue
-                    if (uploader.isFileQueued(filePath)) {
-                        queuedCount++;
-                        continue;
-                    }
-
-                    scanBtn.textContent = window.i18n.t('admin.messages.scan_progress', { current: loadedCount + 1, total: result.new_files });
-
-                    // Add to uploader
-                    await uploader.addScannedFile(filePath, null, { signal });
-                    if (signal.aborted || uploader.isAborted?.()) {
-                        break;
-                    }
-                    loadedCount++;
-
-                } catch (error) {
-                    if (error.name === 'AbortError' || signal.aborted || uploader.isAborted?.()) {
-                        break;
-                    }
-                    if (uploader.isDuplicateError?.(error)) {
-                        console.warn(`File ${filePath} is a duplicate, skipping:`, error);
-                        duplicateCount++;
-                    } else {
-                        console.error(`Error loading file ${filePath}:`, error);
-                        skippedCount++;
-                        if (uploader.isSystemicError?.(error)) {
-                            break;
-                        }
-                    }
-                }
-            }
-
+            await uploader.session.ensureSession({ signal });
             if (signal.aborted || uploader.isAborted?.()) {
                 return;
             }
 
-            // Show results
-            const messages = [];
-            if (loadedCount > 0) {
-                messages.push(window.i18n.t('admin.messages.scan_loaded', { count: loadedCount }));
+            const state = {
+                sessionId: uploader.session.sessionId,
+                remaining: Array.isArray(result.files) ? result.files.slice() : [],
+                total: result.new_files,
+                loadedCount: 0,
+                queuedCount: 0,
+                duplicateCount: 0,
+                skippedCount: 0,
+            };
+            this._writeScanResume(state);
+
+            const outcome = await this._processScanBatches(uploader, signal, scanBtn, state);
+
+            if (signal.aborted || uploader.isAborted?.() || outcome.aborted) {
+                return;
             }
-            if (queuedCount > 0) {
-                messages.push(window.i18n.t('admin.messages.scan_queued', { count: queuedCount }));
-            }
-            if (duplicateCount > 0) {
-                messages.push(window.i18n.t('upload.progress.duplicates_skipped', { count: duplicateCount }));
-            }
-            if (skippedCount > 0) {
-                messages.push(window.i18n.t('admin.messages.scan_skipped', { count: skippedCount }));
-            }
-            if (loadedCount > 0) {
-                messages.push('\n' + window.i18n.t('admin.messages.scan_ready_hint'));
+            if (!outcome.systemicError) {
+                this._clearScanResume();
             }
 
-            const message = messages.join('\n');
-            const notificationType = loadedCount > 0 ? 'success' : ((duplicateCount > 0 || queuedCount > 0) ? 'info' : 'warning');
-            app.showNotification(message, notificationType);
+            this._showScanResultsNotification(outcome);
 
         } catch (error) {
             if (error.name === 'AbortError' || signal.aborted || (window.uploaderInstance?.isAborted?.())) {
@@ -487,10 +605,76 @@ class AdminContent {
             console.error('Scan error:', error);
             app.showNotification(error.message, 'error', window.i18n.t('notifications.admin.error_scanning_media'));
         } finally {
-            this.isScanning = false;
-            this.scanAbortController = null;
-            scanBtn.disabled = false;
-            scanBtn.textContent = originalText;
+            if (this.scanAbortController === controller) {
+                this.isScanning = false;
+                this.scanAbortController = null;
+                scanBtn.disabled = false;
+                scanBtn.textContent = originalText;
+            }
+        }
+    }
+
+    async resumePendingScan() {
+        if (this.isScanning) return;
+        const state = this._readScanResume();
+        if (!state) return;
+
+        const uploader = window.uploaderInstance;
+        if (!uploader || !uploader.session) return;
+
+        const scanBtn = document.getElementById('scan-media-btn');
+        const originalText = this._scanOriginalText || (scanBtn ? scanBtn.textContent : '');
+        this._scanOriginalText = originalText;
+        this.isScanning = true;
+        const controller = new AbortController();
+        this.scanAbortController = controller;
+        const signal = controller.signal;
+
+        if (scanBtn) {
+            scanBtn.disabled = true;
+            scanBtn.textContent = window.i18n.t('admin.messages.scan_loading', { count: state.total || state.remaining.length });
+        }
+
+        try {
+            await uploader.session.restoreSession(state.sessionId);
+            if (signal.aborted || uploader.isAborted?.()) {
+                return;
+            }
+
+            const resumeState = {
+                sessionId: state.sessionId,
+                remaining: state.remaining.slice(),
+                total: state.total || state.remaining.length,
+                loadedCount: state.loadedCount || 0,
+                queuedCount: state.queuedCount || 0,
+                duplicateCount: state.duplicateCount || 0,
+                skippedCount: state.skippedCount || 0,
+            };
+
+            const outcome = await this._processScanBatches(uploader, signal, scanBtn, resumeState);
+            if (signal.aborted || uploader.isAborted?.() || outcome.aborted) {
+                return;
+            }
+            if (!outcome.systemicError) {
+                this._clearScanResume();
+            }
+
+            this._showScanResultsNotification(outcome);
+        } catch (error) {
+            if (error?.name === 'AbortError' || signal.aborted || uploader.isAborted?.()) {
+                return;
+            }
+            console.warn('Failed to resume untracked scan:', error);
+            this._clearScanResume();
+        } finally {
+            if (this.scanAbortController === controller) {
+                this.isScanning = false;
+                this.scanAbortController = null;
+                if (scanBtn) {
+                    scanBtn.disabled = false;
+                    scanBtn.textContent = originalText;
+                }
+            }
         }
     }
 

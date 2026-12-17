@@ -25,13 +25,28 @@ class UploadSession {
         ));
 
         window.addEventListener('pagehide', () => {
-            if (this.sessionId && !this.isCommitting && this.items.size > 0) {
-                // Use keepalive fetch to clean up session on page reload/close
-                fetch(`/api/uploads/sessions/${this.sessionId}`, {
-                    method: 'DELETE',
-                    keepalive: true
-                }).catch(() => { });
+            if (!this.sessionId || this.isCommitting || this.items.size === 0) return;
+            try {
+                const rawResume = localStorage.getItem(UploadSession.SCAN_RESUME_KEY);
+                if (rawResume) {
+                    try {
+                        const resumeState = JSON.parse(rawResume);
+                        if (resumeState && resumeState.sessionId === this.sessionId) {
+                            if (Array.isArray(resumeState.remaining)) return;
+                            localStorage.removeItem(UploadSession.SCAN_RESUME_KEY);
+                        }
+                    } catch (e) {
+                        localStorage.removeItem(UploadSession.SCAN_RESUME_KEY);
+                    }
+                }
+            } catch (e) {
+                // localStorage unavailable: fall through to normal cleanup
             }
+            // Use keepalive fetch to clean up session on page reload/close
+            fetch(`/api/uploads/sessions/${this.sessionId}`, {
+                method: 'DELETE',
+                keepalive: true
+            }).catch(() => { });
         });
     }
 
@@ -257,6 +272,51 @@ class UploadSession {
         this.emit('itemAdded', item);
         this.scheduleNearDuplicateRefresh();
         return item;
+    }
+
+    async addUntrackedFiles(filePaths, options = {}) {
+        if (this.isCancelling || options.signal?.aborted) {
+            throw new DOMException('Upload operation aborted', 'AbortError');
+        }
+        await this.ensureSession(options);
+        if (this.isCancelling || options.signal?.aborted) {
+            throw new DOMException('Upload operation aborted', 'AbortError');
+        }
+
+        const signal = this._getSignal(options);
+        const response = await fetch(`/api/uploads/sessions/${this.sessionId}/untracked-files/batch`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                files: (filePaths || []).map(file_path => ({ file_path })),
+            }),
+            signal: signal,
+        });
+
+        if (!response.ok) {
+            const err = await response.json().catch(() => ({}));
+            const error = new Error(err.detail || 'Failed to add untracked files');
+            error.status = response.status;
+            error.detail = err.detail;
+            throw error;
+        }
+
+        const data = await response.json();
+        if (this.isCancelling || signal.aborted || options.signal?.aborted) {
+            return null;
+        }
+        const items = Array.isArray(data.items) && data.items.length > 0
+            ? data.items
+            : (data.results || [])
+                .filter(entry => entry && entry.status === 'added' && entry.item)
+                .map(entry => entry.item);
+        items.forEach(item => {
+            if (!item || !item.item_id) return;
+            this.items.set(item.item_id, item);
+            this.emit('itemAdded', item);
+        });
+        this.scheduleNearDuplicateRefresh();
+        return data;
     }
 
     async analyzeItem(itemId, categoryHints = null) {
@@ -533,6 +593,36 @@ class UploadSession {
         return await this.fetchPendingEntities();
     }
 
+    async restoreSession(sessionId) {
+        this.sessionId = sessionId;
+        let response;
+        try {
+            response = await fetch(`/api/uploads/sessions/${sessionId}`);
+        } catch (error) {
+            this.sessionId = null;
+            throw error;
+        }
+        if (!response.ok) {
+            const err = await response.json().catch(() => ({}));
+            this.sessionId = null;
+            const error = new Error(err.detail || `Failed to restore upload session ${sessionId}`);
+            error.status = response.status;
+            error.detail = err.detail;
+            throw error;
+        }
+        const data = await response.json();
+        this.items.clear();
+        this.clearNearDuplicates();
+        (data.items || []).forEach(it => {
+            this.items.set(it.item_id, it);
+            this.emit('itemAdded', it);
+        });
+        if (this.items.size > 0) {
+            this.scheduleNearDuplicateRefresh();
+        }
+        return data;
+    }
+
     async refreshSession() {
         if (!this.sessionId) return;
 
@@ -612,4 +702,5 @@ class UploadSession {
     }
 }
 
+UploadSession.SCAN_RESUME_KEY = 'blombooru:untracked-scan-resume';
 window.UploadSession = UploadSession;

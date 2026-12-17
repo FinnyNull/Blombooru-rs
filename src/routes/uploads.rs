@@ -14,6 +14,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
+use futures_util::stream::{self, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -31,6 +32,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/sessions/{session_id}/untracked-files",
             post(add_untracked_file),
+        )
+        .route(
+            "/sessions/{session_id}/untracked-files/batch",
+            post(add_untracked_files_batch),
         )
         .route(
             "/sessions/{session_id}/near-duplicates",
@@ -369,6 +374,11 @@ struct UntrackedFileRequest {
     booru_date: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+struct UntrackedBatchRequest {
+    files: Vec<UntrackedFileRequest>,
+}
+
 async fn add_untracked_file(
     State(state): State<AppState>,
     Path(session_id): Path<Uuid>,
@@ -377,6 +387,67 @@ async fn add_untracked_file(
     Json(payload): Json<UntrackedFileRequest>,
 ) -> AppResult<Json<Value>> {
     require_write(&state, &headers, &uri).await?;
+    Ok(Json(
+        add_untracked_file_for_session(&state, session_id, payload).await?,
+    ))
+}
+
+async fn add_untracked_files_batch(
+    State(state): State<AppState>,
+    Path(session_id): Path<Uuid>,
+    headers: HeaderMap,
+    uri: Uri,
+    Json(payload): Json<UntrackedBatchRequest>,
+) -> AppResult<Json<Value>> {
+    require_write(&state, &headers, &uri).await?;
+    let exists = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM upload_sessions WHERE session_id = $1)",
+    )
+    .bind(session_id)
+    .fetch_one(state.pool()?)
+    .await?;
+    if !exists {
+        return Err(AppError::NotFound);
+    }
+    if payload.files.len() > 200 {
+        return Err(AppError::BadRequest(
+            "Too many files in batch (maximum 200)".into(),
+        ));
+    }
+    if payload.files.is_empty() {
+        return Ok(Json(json!({ "results": [], "items": [] })));
+    }
+    let results = stream::iter(payload.files.into_iter().map(|file| {
+        let state = &state;
+        async move {
+            let file_path = file.file_path.clone();
+            match add_untracked_file_for_session(state, session_id, file).await {
+                Ok(item) => json!({ "file_path": file_path, "status": "added", "item": item }),
+                Err(AppError::Conflict(detail)) => {
+                    json!({ "file_path": file_path, "status": "duplicate", "error": detail })
+                }
+                Err(error) => {
+                    json!({ "file_path": file_path, "status": "failed", "error": error.detail() })
+                }
+            }
+        }
+    }))
+    .buffered(4)
+    .collect::<Vec<_>>()
+    .await;
+    let items = results
+        .iter()
+        .filter(|result| result["status"] == "added")
+        .filter_map(|result| result.get("item").cloned())
+        .collect::<Vec<_>>();
+    Ok(Json(json!({ "results": results, "items": items })))
+}
+
+async fn add_untracked_file_for_session(
+    state: &AppState,
+    session_id: Uuid,
+    payload: UntrackedFileRequest,
+) -> AppResult<Value> {
     let exists = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM upload_sessions WHERE session_id = $1)",
     )
@@ -529,7 +600,9 @@ async fn add_untracked_file(
     .bind(parsed.confidence)
     .execute(state.pool()?).await?;
     touch_session(state.pool()?, session_id).await?;
-    get_item(State(state), Path((session_id, item_id)), headers, uri).await
+    load_item(state.pool()?, session_id, item_id)
+        .await?
+        .ok_or(AppError::NotFound)
 }
 
 fn inspect_with_metadata(
@@ -765,9 +838,10 @@ async fn delete_item(
     uri: Uri,
 ) -> AppResult<Json<Value>> {
     require_write(&state, &headers, &uri).await?;
-    let (path, source_path) = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT staged_path, source_path FROM upload_items WHERE session_id = $1 AND item_id = $2",
-    )
+    let (path, source_path, thumbnail_path) =
+        sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+            "SELECT staged_path, source_path, thumbnail_path FROM upload_items WHERE session_id = $1 AND item_id = $2",
+        )
     .bind(session_id)
     .bind(item_id)
     .fetch_optional(state.pool()?)
@@ -778,6 +852,9 @@ async fn delete_item(
         .bind(item_id)
         .execute(state.pool()?)
         .await?;
+    if let Some(thumbnail_path) = thumbnail_path {
+        let _ = tokio::fs::remove_file(thumbnail_path).await;
+    }
     if source_path.is_none() {
         let _ = tokio::fs::remove_file(path).await;
     }
