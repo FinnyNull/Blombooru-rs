@@ -4,10 +4,12 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.33] - 2026-12-17
 
 ### Changed
 
+- Untracked media scanning and missing-media relinking now cover files directly
+  in `media/original` as well as nested subfolders.
 - Container images created by the installers, `run.sh`, and Compose use the
   installing user's UID/GID for `appuser` instead of a hardcoded `1000:1000`.
   Quadlet build units, Compose, and `run.sh` pass `PUID`/`PGID` to the image
