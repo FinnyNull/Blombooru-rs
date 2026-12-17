@@ -90,6 +90,28 @@ pub fn file_stamp(path: &Path) -> Option<(u64, i64)> {
     Some((metadata.len(), mtime))
 }
 
+/// Files directly in `media/original` and recursively in its subfolders.
+pub fn original_files(media_root: &Path) -> Vec<(String, PathBuf, u64, i64)> {
+    let mut files = Vec::new();
+    for entry in walkdir::WalkDir::new(media_root.join("original"))
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_type().is_file())
+    {
+        let path = entry.path().to_path_buf();
+        let Some((size, mtime)) = file_stamp(&path) else {
+            continue;
+        };
+        let relative = path
+            .strip_prefix(media_root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        files.push((relative, path, size, mtime));
+    }
+    files
+}
+
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
@@ -169,6 +191,33 @@ mod tests {
         index.retain_seen(&HashSet::new());
         assert!(index.is_empty());
 
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn original_files_includes_root_and_nested() {
+        let dir = std::env::temp_dir().join(format!("bh-{}", uuid::Uuid::new_v4()));
+        let media_root = dir.join("media");
+        let original = media_root.join("original");
+        std::fs::create_dir_all(original.join("Images/album")).unwrap();
+        std::fs::create_dir_all(original.join("Video")).unwrap();
+        std::fs::write(original.join("root.png"), b"root").unwrap();
+        std::fs::write(original.join("Images/album/nested.jpg"), b"nested").unwrap();
+        std::fs::write(original.join("Video/clip.mp4"), b"clip").unwrap();
+
+        let mut relatives = original_files(&media_root)
+            .into_iter()
+            .map(|(relative, ..)| relative)
+            .collect::<Vec<_>>();
+        relatives.sort();
+        assert_eq!(
+            relatives,
+            vec![
+                "original/Images/album/nested.jpg",
+                "original/Video/clip.mp4",
+                "original/root.png"
+            ]
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
