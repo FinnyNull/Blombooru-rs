@@ -251,6 +251,99 @@ journalctl --user -u blombooru-postgres.service -f
 
 To go back to the database-free gallery, run `sh install-quadlet.sh` again.
 
+## Migrating from the Python Blombooru database
+
+`migrate-from-python.sh` copies an existing upstream Python Blombooru
+PostgreSQL database into the Blombooru-rs schema. It preserves media rows,
+tags and AI tags, tag aliases and implications, albums, users, API keys and
+external booru configurations, and rewrites stored `media/original/...`,
+`media/thumbnails/...` and `media/transcoded/...` paths to the Rust layout.
+
+What it does **not** do: scan or re-tag your images, delete the old
+`blombooru_*` tables, or copy files from the old `data/` directory (custom
+themes, backgrounds, models). The old Python `media/` directory already has the
+layout this app expects (`original/`, `thumbnails/`, `transcoded/`), so reuse it
+or copy its contents into `/srv/blombooru/media` before starting. The legacy
+database should be at the upstream Python 2.1.0 schema; if it is older, start
+the Python app once against it so its own column migrations run first.
+
+### Before running
+
+1. Stop the old Python stack (keep a backup of its `pgdata`/database and
+   `media`). You need the old `blombooru_*` tables in the same PostgreSQL
+   database the Rust app will use:
+   - **Reuse old data:** point the new PostgreSQL service at a copy of the old
+     `pgdata/` volume (do not run two PostgreSQL versions on it at once), or
+   - **Restore a dump:** create the Rust database and restore the old dump into
+     it, e.g. `pg_restore`/`psql` from your old `pg_dump`.
+
+   Blombooru-rs migrations create their own unprefixed tables alongside the
+   old `blombooru_*` tables, so there is no conflict.
+2. Start the Blombooru-rs PostgreSQL stack once so its migrations initialize
+   the new schema, then stop only the web app while leaving PostgreSQL running:
+
+   ```bash
+   systemctl --user stop blombooru.service
+   # Docker Compose equivalent: docker compose stop web
+   ```
+
+3. Make sure the legacy container is gone (the Rust PostgreSQL container should
+   be the one named `blombooru-postgres`; the script auto-detects it).
+
+### Run the migration
+
+From the package directory (`/srv/blombooru/app`):
+
+```bash
+cd /srv/blombooru/app
+sh migrate-from-python.sh --dry-run --media-dir /srv/blombooru/media
+sh migrate-from-python.sh           --media-dir /srv/blombooru/media
+```
+
+From a source checkout use `sh deploy/migrate-from-python.sh` instead. The
+optional `--media-dir` check verifies every normalized original path exists
+under that directory and reports missing files without aborting. `--dry-run`
+prints row and file counts only. The script refuses to write into non-empty
+Rust tables and wraps the copy in one transaction, so a failed run leaves the
+target untouched.
+
+Connection selection, first match wins:
+
+| Setting | Use |
+| --- | --- |
+| `PG_CONTAINER=NAME` | Run `psql` inside a Podman/Docker container (`CONTAINER_RUNTIME=podman\|docker` overrides auto-detection) |
+| `DATABASE_URL=postgres://...` | Use a host `psql` client (requires `psql` installed) |
+| *(auto)* | Podman container `blombooru-postgres`, then a Compose `db` container, then host `psql` with `.env` values |
+
+For Docker Compose where the container name is not auto-detected:
+
+```bash
+PG_CONTAINER=blombooru-db-1 CONTAINER_RUNTIME=docker sh migrate-from-python.sh
+```
+
+### After migrating
+
+```bash
+systemctl --user start blombooru.service
+# Docker Compose equivalent: docker compose start web
+journalctl --user -u blombooru.service -f   # check for errors
+```
+
+Log in with the existing admin username and password. Legacy PBKDF2-SHA256
+password hashes are accepted and upgraded to Argon2 on the first successful
+login. The script enables `require_auth` (the Rust default for authenticated
+installs); you can relax it later in Admin -> Settings if your old instance was
+public. Existing thumbnails/transcoded files are reused when present; if any
+are missing, run **Generate Missing Thumbnails** in the admin maintenance panel.
+Media originals are never re-scanned or re-tagged.
+
+The legacy `blombooru_*` tables are left in the database for rollback; once
+you have verified the library and want to reclaim space you can drop them or
+recreate the database. The old Python `data/settings.json` appearance settings
+are not imported (defaults apply; the external booru configurations are
+imported). Copy `data/custom_themes`, `data/custom_backgrounds` or model files
+manually if needed.
+
 ## Podman without Compose
 
 Create the host directories first:

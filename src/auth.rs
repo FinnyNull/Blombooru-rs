@@ -5,6 +5,7 @@ use argon2::password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier}
 use argon2::Argon2;
 use axum::http::{HeaderMap, Uri};
 use chrono::{Duration, Utc};
+use hmac::{Hmac, KeyInit, Mac};
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -33,7 +34,57 @@ pub fn hash_password(password: &str) -> AppResult<String> {
         .to_string())
 }
 
+/// Upstream Python Blombooru hashed passwords with PBKDF2-HMAC-SHA256 as
+/// `<64-hex-char salt>$<64-hex-char hash>` using 100,000 iterations.
+fn parse_legacy_pbkdf2_hash(encoded: &str) -> Option<(&str, &str)> {
+    let (salt, hash) = encoded.split_once('$')?;
+    if salt.len() != 64
+        || hash.len() != 64
+        || !salt.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some((salt, hash))
+}
+
+fn verify_legacy_pbkdf2(password: &str, salt: &str, expected_hex: &str) -> bool {
+    const ITERATIONS: u32 = 100_000;
+    let Ok(expected) = hex::decode(expected_hex) else {
+        return false;
+    };
+    let Ok(prf) = Hmac::<Sha256>::new_from_slice(password.as_bytes()) else {
+        return false;
+    };
+    let mut first = prf.clone();
+    first.update(salt.as_bytes());
+    first.update(&1u32.to_be_bytes());
+    let mut block: [u8; 32] = first.finalize().into_bytes().into();
+    let mut derived = block;
+    for _ in 1..ITERATIONS {
+        let mut mac = prf.clone();
+        mac.update(&block);
+        block = mac.finalize().into_bytes().into();
+        for (accumulator, byte) in derived.iter_mut().zip(block.iter()) {
+            *accumulator ^= *byte;
+        }
+    }
+    expected.len() == derived.len()
+        && expected
+            .iter()
+            .zip(derived.iter())
+            .fold(0u8, |diff, (left, right)| diff | (left ^ right))
+            == 0
+}
+
+pub fn is_legacy_password_hash(encoded: &str) -> bool {
+    parse_legacy_pbkdf2_hash(encoded).is_some()
+}
+
 pub fn verify_password(password: &str, encoded: &str) -> bool {
+    if let Some((salt, expected_hex)) = parse_legacy_pbkdf2_hash(encoded) {
+        return verify_legacy_pbkdf2(password, salt, expected_hex);
+    }
     PasswordHash::new(encoded).ok().is_some_and(|hash| {
         Argon2::default()
             .verify_password(password.as_bytes(), &hash)

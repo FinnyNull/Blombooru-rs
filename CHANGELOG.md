@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- `migrate-from-python.sh` (in `deploy/`, included in release packages)
+  migrates an upstream Python Blombooru PostgreSQL database into the Rust
+  schema, preserving media rows, tags and AI tags, aliases, implications,
+  albums, users and API keys while normalizing legacy `media/...` paths.
+  Supports `--dry-run` and an optional original-file existence check.
+- Login accepts legacy Python PBKDF2-SHA256 password hashes and transparently
+  upgrades them to Argon2 after the first successful login.
+
 ## [0.1.34] - 2026-12-17
 
 ### Changed
