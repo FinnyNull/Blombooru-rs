@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::RwLock;
 use walkdir::WalkDir;
@@ -423,55 +424,64 @@ fn thumbnail_job_worker(
         }
     }
 
-    let mut generated = 0;
-    let mut skipped = 0;
-    let mut failed = 0;
     jobs.update(job_name, |status| {
         status.deleted = deleted;
         status.orphans_deleted = orphans_deleted;
     });
 
-    for (index, item) in items.iter().enumerate() {
-        jobs.update(job_name, |status| {
-            status.current = index;
-            status.current_file = Some(item.media.filename.clone());
-        });
+    let generated = AtomicUsize::new(0);
+    let skipped = AtomicUsize::new(0);
+    let failed = AtomicUsize::new(0);
+    let processed = AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
+    let workers = crate::media::thumbnail_worker_count().min(items.len().max(1));
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                if index >= items.len() {
+                    break;
+                }
+                let item = &items[index];
+                if !regenerate_all
+                    && find_thumbnail(media_root, &item.media.hash, &item.source_path).is_some()
+                {
+                    skipped.fetch_add(1, Ordering::Relaxed);
+                } else if !item.source_path.is_file() {
+                    failed.fetch_add(1, Ordering::Relaxed);
+                } else if generate_thumbnail(
+                    media_root,
+                    &item.source_path,
+                    &item.media.hash,
+                    &item.media.file_type,
+                    item.media.transcoded_path.as_deref(),
+                )
+                .is_some()
+                {
+                    generated.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    failed.fetch_add(1, Ordering::Relaxed);
+                }
 
-        if !regenerate_all
-            && find_thumbnail(media_root, &item.media.hash, &item.source_path).is_some()
-        {
-            skipped += 1;
-        } else if !item.source_path.is_file() {
-            failed += 1;
-        } else if generate_thumbnail(
-            media_root,
-            &item.source_path,
-            &item.media.hash,
-            &item.media.file_type,
-            item.media.transcoded_path.as_deref(),
-        )
-        .is_some()
-        {
-            generated += 1;
-        } else {
-            failed += 1;
+                let done = processed.fetch_add(1, Ordering::Relaxed) + 1;
+                jobs.update(job_name, |status| {
+                    status.current = done;
+                    status.current_file = Some(item.media.filename.clone());
+                    status.generated = generated.load(Ordering::Relaxed);
+                    status.skipped = skipped.load(Ordering::Relaxed);
+                    status.failed = failed.load(Ordering::Relaxed);
+                });
+            });
         }
-
-        jobs.update(job_name, |status| {
-            status.current = index + 1;
-            status.generated = generated;
-            status.skipped = skipped;
-            status.failed = failed;
-        });
-    }
+    });
 
     Ok(json!({
         "total": items.len(),
         "deleted": deleted,
         "orphans_deleted": orphans_deleted,
-        "generated": generated,
-        "skipped": skipped,
-        "failed": failed
+        "generated": generated.load(Ordering::Relaxed),
+        "skipped": skipped.load(Ordering::Relaxed),
+        "failed": failed.load(Ordering::Relaxed)
     }))
 }
 

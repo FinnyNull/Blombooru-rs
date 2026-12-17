@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- "Generate missing thumbnails", "Regenerate all thumbnails", and demo-mode
+  thumbnail jobs now process files in parallel across available CPU cores
+  (2-8 workers) instead of sequentially on one core.
+
 ## [0.1.34] - 2026-12-17
 
 ### Changed

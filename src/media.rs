@@ -542,6 +542,16 @@ pub(crate) fn encode_webp(image: &image::DynamicImage, quality: f32) -> AppResul
     Ok(encoder.encode(quality).to_vec())
 }
 
+/// Number of parallel workers used for batch thumbnail generation. Uses the
+/// available CPU count, bounded so large jobs do not starve the web server or
+/// GPU tagger.
+pub(crate) fn thumbnail_worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(2)
+        .clamp(2, 8)
+}
+
 /// Write a 400 px WebP thumbnail, preserving alpha and discarding metadata.
 pub(crate) fn write_thumbnail_webp(image: &image::DynamicImage, target: &Path) -> AppResult<()> {
     if let Some(parent) = target.parent() {
