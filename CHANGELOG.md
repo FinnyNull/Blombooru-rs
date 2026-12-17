@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- GPU release packages now ship a prebuilt-binary `Containerfile.gpu` matching
+  the CPU package, so `install-postgres-gpu.sh` no longer tries to build from
+  missing Cargo sources.
+- Container images create the runtime user after the heavy apt/CUDA/ONNX
+  layers, so changing `PUID`/`PGID` only rebuilds a small layer.
+- All CPU images now listen on container port 8080 (matching prebuilt and GPU
+  images), and Quadlet installers honor `APP_PORT` when publishing the port.
+- Compose falls back to `PUID`/`PGID` `1000:1000` when unset for portable
+  cross-platform startup; Linux users can still set host IDs in `.env` or the
+  environment.
+- Release workflow publishes both CPU and GPU GHCR images and generates release
+  notes from all commits since the previous tag, including direct-to-main
+  commits.
+- Untracked-media scans now use batched requests, persist progress for resume
+  after reload, and abort the scan request when cancelled.
+
+### Fixed
+
+- Quadlet installers verify PostgreSQL readiness, password synchronization,
+  service state and `/api/health` before reporting success.
+- CPU and GPU Quadlet templates consistently disable SELinux labeling without
+  `:Z` bind mounts, and `run.sh` matches, so shared ACL-owned volumes work.
+- Deleting an individual untracked upload item removes its preview thumbnail.
+
 ## [0.1.33] - 2026-12-17
 
 ### Changed

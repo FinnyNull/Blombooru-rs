@@ -120,7 +120,8 @@ The installer:
   - `blombooru.build` (builds `localhost/blombooru-rs:latest` from the package `Containerfile`, passing your host UID/GID as `PUID`/`PGID`)
 - force-syncs the PostgreSQL password so an existing `pgdata/` works with a regenerated `.env`,
 - runs the database migrations automatically at app startup,
-- starts the services and enables lingering.
+- starts the services, enables lingering, and waits for the web container
+  `/api/health` check before reporting success.
 
 ---
 
@@ -320,8 +321,10 @@ From a source checkout, run `sh deploy/install-postgres-gpu.sh` instead; it
 builds `Containerfile.gpu` from the repo root.
 
 The script builds `localhost/blombooru-rs-gpu:latest` from `Containerfile.gpu`
-using your host UID/GID as `PUID`/`PGID`, and installs `blombooru-gpu.build`
-plus a `blombooru.container` unit containing:
+(source checkouts build from Cargo; release packages ship a matching prebuilt
+GPU Containerfile) using your host UID/GID as `PUID`/`PGID`, verifies
+PostgreSQL and `/api/health` before reporting success, and installs
+`blombooru-gpu.build` plus a `blombooru.container` unit containing:
 
 ```ini
 AddDevice=nvidia.com/gpu=all

@@ -198,8 +198,9 @@ journalctl --user -u blombooru.service -f
 
 The installer configures `blombooru.build` to use the directory containing
 `install-quadlet.sh` as the build context and passes your host UID/GID as
-`PUID`/`PGID` build arguments, then starts the generated build and container
-services. `blombooru.container` runs as your host UID/GID with the `data` and
+`PUID`/`PGID` build arguments, checks that the persistent directories are
+writable, starts the generated build and container services, and verifies
+`/api/health` before reporting success. `blombooru.container` runs as your host UID/GID with the `data` and
 `media` bind mounts under `/srv/blombooru`. The container uses `UserNS=keep-id`
 so your host UID/GID remain unchanged inside the container and can write to
 those mounts. It also uses `Pull=never`, so it only runs the locally built image
@@ -292,25 +293,26 @@ sudo apt install podman-compose
 sudo pacman -S podman-compose
 ```
 
-Then configure your host UID/GID and start it:
+Then start it:
 
 ```bash
 cd /srv/blombooru/app
-sed -i "s/^PUID=.*/PUID=$(id -u)/; s/^PGID=.*/PGID=$(id -g)/" .env
-podman compose up -d --build
+PUID=$(id -u) PGID=$(id -g) podman compose up -d --build
 ```
 
-The Compose file builds the image with `PUID`/`PGID` (set to `id -u`/`id -g`
-above) and runs the web container as that user, so the named `data` and `media`
-volumes are initialized with matching ownership. It uses `label=disable` so
-SELinux hosts do not block volume access; remove that option if your setup
-requires labeling.
+Compose defaults to `1000:1000` when `PUID`/`PGID` are unset, so it works on
+hosts where host UID mapping is not meaningful. Passing `PUID=$(id -u)
+PGID=$(id -g)` as above (or setting them in `.env`) runs the web container as
+your host user, so the named `data` and `media` volumes are initialized with
+matching ownership. It uses `label=disable` so SELinux hosts do not block
+volume access; remove that option if your setup requires labeling.
 
 The Compose stack stores its data in named volumes (`<project>_data`,
 `<project>_media`) rather than the `/srv/blombooru` bind mounts used by
-`run.sh` and the Quadlet units. The `:Z` suffix in `run.sh` handles SELinux
-labeling on Fedora/RHEL; remove it if your storage or filesystem does not
-support SELinux labels.
+`run.sh` and the Quadlet units. `run.sh` and the Quadlet templates use
+`label=disable` instead of `:Z` relabeling, so SELinux hosts and shared or
+ACL-owned volumes work without relabeling; remove that option if your setup
+requires labeling.
 
 Both use the database-free local gallery mode. Config stays in `data`, while
 images and videos stay in `media`.
