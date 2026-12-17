@@ -54,8 +54,9 @@ sed -i \
     -e "s|__PGID__|$HOST_GID|g" \
     "$UNIT_DIR/blombooru.build"
 sed -i \
-    -e "s|^Volume=/srv/blombooru/data:.*|Volume=$PERSISTENT_ROOT/data:/data:Z|" \
-    -e "s|^Volume=/srv/blombooru/media:.*|Volume=$PERSISTENT_ROOT/media:/media:Z|" \
+    -e "s|^Volume=/srv/blombooru/data:.*|Volume=$PERSISTENT_ROOT/data:/data|" \
+    -e "s|^Volume=/srv/blombooru/media:.*|Volume=$PERSISTENT_ROOT/media:/media|" \
+    -e "s|^PublishPort=.*|PublishPort=${APP_PORT:-8080}:8080|" \
     "$UNIT_DIR/blombooru.container"
 
 # The [Install] section in blombooru.container enables the generated service

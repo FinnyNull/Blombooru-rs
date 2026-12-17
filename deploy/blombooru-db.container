@@ -13,9 +13,10 @@ Network=blombooru.network
 UserNS=keep-id
 User=%U
 Group=%G
+SecurityLabelDisable=true
 PublishPort=8080:8080
-Volume=/srv/blombooru/data:/data:Z
-Volume=/srv/blombooru/media:/media:Z
+Volume=/srv/blombooru/data:/data
+Volume=/srv/blombooru/media:/media
 Environment=DEMO_MODE=false
 Environment=DATABASE_URL=postgres://postgres:__POSTGRES_PASSWORD__@blombooru-postgres:5432/blombooru
 Environment=APP_NAME=Blombooru

@@ -10,9 +10,8 @@
 # expose the GPU the same way via nvidia-container-toolkit/CDI.
 services:
   web:
-    # GPU image defaults to PORT=8080; compose publishes container port 8000.
-    environment:
-      PORT: "8000"
+    # The GPU image listens on container port 8080 like the CPU image;
+    # compose.yaml publishes it on ${APP_PORT:-8080}.
     build:
       dockerfile: Containerfile.gpu
     deploy:

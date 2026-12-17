@@ -51,9 +51,9 @@ foreach ($name in $flatFiles) {
     if (Test-Path $source) { Copy-Item $source $package -Force }
 }
 
-# Prebuilt-binary Containerfile (includes libheif-examples for HEIC support).
+# Prebuilt-binary Containerfiles (include libheif-examples for HEIC support).
 Copy-Item (Join-Path $root 'Containerfile.prebuilt') (Join-Path $package 'Containerfile') -Force
-Copy-Item (Join-Path $root 'Containerfile.gpu') $package -Force
+Copy-Item (Join-Path $root 'Containerfile.gpu.prebuilt') (Join-Path $package 'Containerfile.gpu') -Force
 Copy-Item (Join-Path $root 'docs\INSTALL_LINUX_PODMAN.md') $package -Force
 Copy-Item (Join-Path $root '.env.example') (Join-Path $package '.env.example') -Force
 Copy-Item $binary (Join-Path $package 'blombooru-rs')

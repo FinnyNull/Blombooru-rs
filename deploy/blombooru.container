@@ -10,9 +10,10 @@ Pull=never
 UserNS=keep-id
 User=%U
 Group=%G
+SecurityLabelDisable=true
 PublishPort=8080:8080
-Volume=/srv/blombooru/data:/data:Z
-Volume=/srv/blombooru/media:/media:Z
+Volume=/srv/blombooru/data:/data
+Volume=/srv/blombooru/media:/media
 Environment=DEMO_MODE=true
 Environment=APP_NAME=Blombooru
 Environment=DATA_DIR=/data

@@ -105,9 +105,12 @@ for unit in blombooru.container blombooru-postgres.container; do
         -e "s|__POSTGRES_PASSWORD__|$escaped_password|g" \
         -e "s|^Volume=/srv/blombooru/data:.*|Volume=$PERSISTENT_ROOT/data:/data|" \
         -e "s|^Volume=/srv/blombooru/media:.*|Volume=$PERSISTENT_ROOT/media:/media|" \
-        -e "s|^Volume=/srv/blombooru/pgdata:.*|Volume=$PERSISTENT_ROOT/pgdata:/var/lib/postgresql/data:Z|" \
+        -e "s|^Volume=/srv/blombooru/pgdata:.*|Volume=$PERSISTENT_ROOT/pgdata:/var/lib/postgresql/data|" \
         "$UNIT_DIR/$unit"
 done
+sed -i \
+    -e "s|^PublishPort=.*|PublishPort=${APP_PORT:-8080}:8080|" \
+    "$UNIT_DIR/blombooru.container"
 sed -i \
     -e "s|^SetWorkingDirectory=.*|SetWorkingDirectory=$APP_DIR|" \
     -e "s|__PUID__|$HOST_UID|g" \
@@ -123,19 +126,60 @@ if ! systemctl --user restart blombooru-gpu-build.service; then
 fi
 if ! podman image exists localhost/blombooru-rs-gpu:latest; then
     printf 'The GPU image was not found after the build.\n' >&2
+    journalctl --user -u blombooru-gpu-build.service -b -n 100 --no-pager >&2
     exit 1
 fi
 
 systemctl --user start blombooru-postgres.service
 sql_password=$(printf '%s' "$POSTGRES_PASSWORD" | sed "s/'/''/g")
+pg_ready=false
 for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    if podman exec blombooru-postgres pg_isready -U postgres -q >/dev/null 2>&1; then break; fi
+    if podman exec blombooru-postgres pg_isready -U postgres -q >/dev/null 2>&1; then
+        pg_ready=true
+        break
+    fi
     sleep 1
 done
-podman exec -u postgres blombooru-postgres \
-    psql -v ON_ERROR_STOP=1 -c "ALTER USER postgres WITH PASSWORD '$sql_password';" >/dev/null 2>&1 || true
+if [ "$pg_ready" != true ]; then
+    printf 'PostgreSQL did not become ready in time.\n' >&2
+    systemctl --user status blombooru-postgres.service --no-pager >&2 || true
+    journalctl --user -u blombooru-postgres.service -b -n 100 --no-pager >&2 || true
+    exit 1
+fi
+if ! podman exec -u postgres blombooru-postgres \
+    psql -v ON_ERROR_STOP=1 -c "ALTER USER postgres WITH PASSWORD '$sql_password';" >/dev/null; then
+    printf 'Failed to set the PostgreSQL password to match .env.\n' >&2
+    journalctl --user -u blombooru-postgres.service -b -n 100 --no-pager >&2 || true
+    exit 1
+fi
 
 systemctl --user start blombooru.service
+
+health_url="http://127.0.0.1:${APP_PORT:-8080}/api/health"
+health_ok=false
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+    attempt=$((attempt + 1))
+    if systemctl --user is-active --quiet blombooru.service; then
+        if command -v curl >/dev/null 2>&1; then
+            if curl -fsS --max-time 2 "$health_url" >/dev/null 2>&1; then
+                health_ok=true
+                break
+            fi
+        elif podman exec blombooru curl -fsS --max-time 2 http://127.0.0.1:8080/api/health >/dev/null 2>&1; then
+            health_ok=true
+            break
+        fi
+    fi
+    sleep 1
+done
+if [ "$health_ok" != true ]; then
+    printf 'Blombooru did not become healthy at %s.\n' "$health_url" >&2
+    systemctl --user status blombooru.service --no-pager >&2 || true
+    journalctl --user -u blombooru.service -b -n 100 --no-pager >&2 || true
+    exit 1
+fi
+
 enable_linger
 
 printf '\nGPU deployment started.\n'

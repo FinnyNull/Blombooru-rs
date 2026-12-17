@@ -10,11 +10,12 @@ Network=blombooru.network
 UserNS=keep-id
 User=%U
 Group=%G
+SecurityLabelDisable=true
 Environment=POSTGRES_USER=postgres
 Environment=POSTGRES_PASSWORD=__POSTGRES_PASSWORD__
 Environment=PGPASSWORD=__POSTGRES_PASSWORD__
 Environment=POSTGRES_DB=blombooru
-Volume=/srv/blombooru/pgdata:/var/lib/postgresql/data:Z
+Volume=/srv/blombooru/pgdata:/var/lib/postgresql/data
 HealthCmd=pg_isready -U postgres -d blombooru
 HealthInterval=5s
 HealthTimeout=5s

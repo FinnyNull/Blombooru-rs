@@ -4,17 +4,17 @@ services:
       context: .
       dockerfile: Containerfile
       args:
-        PUID: ${PUID:?set PUID in .env to your host UID (id -u)}
-        PGID: ${PGID:?set PGID in .env to your host GID (id -g)}
+        PUID: ${PUID:-1000}
+        PGID: ${PGID:-1000}
     restart: unless-stopped
     # Match the appuser ownership that initializes the named volumes (set
-    # PUID/PGID in .env), and don't let SELinux (Fedora/RHEL hosts) block
-    # bind/volume access.
-    user: "${PUID:?set PUID in .env to your host UID (id -u)}:${PGID:?set PGID in .env to your host GID (id -g)}"
+    # PUID/PGID in .env or via the shell environment), and don't let SELinux
+    # (Fedora/RHEL hosts) block bind/volume access.
+    user: "${PUID:-1000}:${PGID:-1000}"
     security_opt:
       - label=disable
     ports:
-      - "${APP_PORT:-8080}:8000"
+      - "${APP_PORT:-8080}:8080"
     env_file:
       - .env
     environment:

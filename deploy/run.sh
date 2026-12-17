@@ -34,10 +34,11 @@ podman run -d \
     --restart unless-stopped \
     --userns keep-id \
     --pull never \
+    --security-opt label=disable \
     --user "$HOST_UID:$HOST_GID" \
     -p "${APP_PORT}:8080" \
-    -v "$PERSISTENT_ROOT/data:/data:Z" \
-    -v "$PERSISTENT_ROOT/media:/media:Z" \
+    -v "$PERSISTENT_ROOT/data:/data" \
+    -v "$PERSISTENT_ROOT/media:/media" \
     -e DEMO_MODE=true \
     -e APP_NAME="$APP_NAME" \
     -e DATA_DIR=/data \
