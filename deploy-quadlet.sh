@@ -46,23 +46,29 @@ EOF
     printf 'Created %s/.env\n' "$APP_DIR"
 fi
 
-if [ "$(id -u)" -eq 0 ]; then
-    SUDO=""
-else
-    SUDO="sudo"
-fi
-$SUDO mkdir -p "$PERSISTENT_ROOT/data" \
+mkdir -p "$PERSISTENT_ROOT/data" \
     "$PERSISTENT_ROOT/media/original" \
     "$PERSISTENT_ROOT/media/cache" \
     "$PERSISTENT_ROOT/media/thumbnails" \
     "$PERSISTENT_ROOT/media/transcoded"
-$SUDO chown -R "$(id -u)":"$(id -g)" "$PERSISTENT_ROOT"
+for dir in "$PERSISTENT_ROOT/data" "$PERSISTENT_ROOT/media"; do
+    if [ ! -w "$dir" ]; then
+        printf 'Persistent directory is not writable by %s: %s\n' "$(id -un)" "$dir" >&2
+        printf 'Fix its ownership/permissions or choose another PERSISTENT_ROOT.\n' >&2
+        exit 1
+    fi
+done
 
 cd "$APP_DIR"
 APP_DIR="$APP_DIR" ASSET_DIR="$ASSET_DIR" PERSISTENT_ROOT="$PERSISTENT_ROOT" \
     sh "$ASSET_DIR/install-quadlet.sh"
 
-sudo loginctl enable-linger "$(whoami)" || true
+if [ "$(id -u)" -eq 0 ]; then
+    loginctl enable-linger "$(whoami)" >/dev/null 2>&1 || true
+elif [ "$(loginctl show-user "$(whoami)" -p Linger --value 2>/dev/null || true)" != "yes" ] \
+    && command -v sudo >/dev/null 2>&1 && [ -t 0 ]; then
+    sudo loginctl enable-linger "$(whoami)" >/dev/null 2>&1 || true
+fi
 
 printf '\nDeployment started.\n'
 printf '  status: systemctl --user status blombooru.service\n'

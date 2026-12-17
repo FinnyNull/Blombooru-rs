@@ -15,6 +15,15 @@ All notable changes to this project are documented here. The format follows
   created by older images need a one-time `chown` after upgrading if ownership
   changed.
 
+### Fixed
+
+- Quadlet PostgreSQL installers can now be run directly from a source checkout
+  (`sh deploy/install-postgres*.sh`) and accept source trees alongside prebuilt
+  packages. They create and check persistent directories as the current user
+  instead of running `sudo chown -R` on `PERSISTENT_ROOT`, and the GPU installer
+  no longer adds SELinux `:Z` relabeling to the `data` and `media` mounts of the
+  `SecurityLabelDisable=true` GPU container.
+
 ## [0.1.32] - 2026-12-15
 
 ### Changed

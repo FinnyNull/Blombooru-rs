@@ -226,6 +226,10 @@ cd /srv/blombooru/app
 sh install-postgres.sh
 ```
 
+From a source checkout, run the script from `deploy/` instead
+(`sh deploy/install-postgres.sh`); the script locates the repo root and builds
+from source.
+
 On first run this generates a random `POSTGRES_PASSWORD` and `SECRET_KEY` in
 `app/.env`, creates a sibling `pgdata/` directory, installs a private Podman
 network plus `blombooru-postgres.service`, and rewrites `blombooru.service` to

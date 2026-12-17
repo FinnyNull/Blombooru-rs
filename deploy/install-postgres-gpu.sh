@@ -3,16 +3,22 @@
 # Requires NVIDIA Container Toolkit with CDI configured for rootless Podman.
 set -eu
 
-APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+APP_DIR="${APP_DIR:-$SCRIPT_DIR}"
+# Allow running from deploy/ in a source checkout: the app tree is one level up.
+if [ ! -f "$APP_DIR/Containerfile.gpu" ] && [ -f "$SCRIPT_DIR/../Containerfile.gpu" ]; then
+    APP_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+fi
+ASSET_DIR="${ASSET_DIR:-$SCRIPT_DIR}"
 PERSISTENT_ROOT="${PERSISTENT_ROOT:-$(dirname "$APP_DIR")}"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"
 ENV_FILE="$APP_DIR/.env"
 
-if [ ! -f "$APP_DIR/Containerfile.gpu" ] || [ ! -f "$APP_DIR/blombooru-rs" ]; then
-    printf 'Missing Containerfile.gpu or prebuilt binary in %s\n' "$APP_DIR" >&2
-    printf 'Copy the whole package into the app directory first.\n' >&2
+if [ ! -f "$APP_DIR/Containerfile.gpu" ] || { [ ! -f "$APP_DIR/blombooru-rs" ] && [ ! -f "$APP_DIR/Cargo.toml" ]; }; then
+    printf 'Missing Containerfile.gpu and either blombooru-rs or Cargo.toml in %s\n' "$APP_DIR" >&2
+    printf 'Copy the whole package or clone the repository first.\n' >&2
     exit 1
 fi
 
@@ -23,6 +29,15 @@ random_hex() {
         head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'
     else
         date +%s%N | sha256sum | cut -c1-48
+    fi
+}
+
+enable_linger() {
+    if [ "$(id -u)" -eq 0 ]; then
+        loginctl enable-linger "$(whoami)" >/dev/null 2>&1 || true
+    elif [ "$(loginctl show-user "$(whoami)" -p Linger --value 2>/dev/null || true)" != "yes" ] \
+        && command -v sudo >/dev/null 2>&1 && [ -t 0 ]; then
+        sudo loginctl enable-linger "$(whoami)" >/dev/null 2>&1 || true
     fi
 }
 
@@ -58,13 +73,17 @@ fi
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
 POSTGRES_DB="${POSTGRES_DB:-blombooru}"
 
-if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
-
-$SUDO mkdir -p "$PERSISTENT_ROOT/data" \
+mkdir -p "$PERSISTENT_ROOT/data" \
     "$PERSISTENT_ROOT/media/original" "$PERSISTENT_ROOT/media/cache" \
     "$PERSISTENT_ROOT/media/thumbnails" "$PERSISTENT_ROOT/media/transcoded" \
     "$PERSISTENT_ROOT/pgdata"
-$SUDO chown -R "$(id -u)":"$(id -g)" "$PERSISTENT_ROOT"
+for dir in "$PERSISTENT_ROOT/data" "$PERSISTENT_ROOT/media" "$PERSISTENT_ROOT/pgdata"; do
+    if [ ! -w "$dir" ]; then
+        printf 'Persistent directory is not writable by %s: %s\n' "$(id -un)" "$dir" >&2
+        printf 'Fix its ownership/permissions or choose another PERSISTENT_ROOT.\n' >&2
+        exit 1
+    fi
+done
 
 systemctl --user stop blombooru.service >/dev/null 2>&1 || true
 systemctl --user stop blombooru-postgres.service >/dev/null 2>&1 || true
@@ -75,17 +94,17 @@ if podman container exists blombooru 2>/dev/null; then
 fi
 
 mkdir -p "$UNIT_DIR"
-cp "$APP_DIR/blombooru-gpu.build" "$UNIT_DIR/blombooru-gpu.build"
-cp "$APP_DIR/blombooru.network" "$UNIT_DIR/blombooru.network"
-cp "$APP_DIR/blombooru-postgres.container" "$UNIT_DIR/blombooru-postgres.container"
-cp "$APP_DIR/blombooru-gpu.container" "$UNIT_DIR/blombooru.container"
+cp "$ASSET_DIR/blombooru-gpu.build" "$UNIT_DIR/blombooru-gpu.build"
+cp "$ASSET_DIR/blombooru.network" "$UNIT_DIR/blombooru.network"
+cp "$ASSET_DIR/blombooru-postgres.container" "$UNIT_DIR/blombooru-postgres.container"
+cp "$ASSET_DIR/blombooru-gpu.container" "$UNIT_DIR/blombooru.container"
 
 escaped_password=$(printf '%s' "$POSTGRES_PASSWORD" | sed -e 's/[\\&|]/\\&/g')
 for unit in blombooru.container blombooru-postgres.container; do
     sed -i \
         -e "s|__POSTGRES_PASSWORD__|$escaped_password|g" \
-        -e "s|^Volume=/srv/blombooru/data:.*|Volume=$PERSISTENT_ROOT/data:/data:Z|" \
-        -e "s|^Volume=/srv/blombooru/media:.*|Volume=$PERSISTENT_ROOT/media:/media:Z|" \
+        -e "s|^Volume=/srv/blombooru/data:.*|Volume=$PERSISTENT_ROOT/data:/data|" \
+        -e "s|^Volume=/srv/blombooru/media:.*|Volume=$PERSISTENT_ROOT/media:/media|" \
         -e "s|^Volume=/srv/blombooru/pgdata:.*|Volume=$PERSISTENT_ROOT/pgdata:/var/lib/postgresql/data:Z|" \
         "$UNIT_DIR/$unit"
 done
@@ -117,7 +136,7 @@ podman exec -u postgres blombooru-postgres \
     psql -v ON_ERROR_STOP=1 -c "ALTER USER postgres WITH PASSWORD '$sql_password';" >/dev/null 2>&1 || true
 
 systemctl --user start blombooru.service
-$SUDO loginctl enable-linger "$(whoami)" >/dev/null 2>&1 || true
+enable_linger
 
 printf '\nGPU deployment started.\n'
 printf '  app:      systemctl --user status blombooru.service\n'

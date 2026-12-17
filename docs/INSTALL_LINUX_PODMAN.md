@@ -316,6 +316,9 @@ cd /srv/blombooru/app
 sh install-postgres-gpu.sh
 ```
 
+From a source checkout, run `sh deploy/install-postgres-gpu.sh` instead; it
+builds `Containerfile.gpu` from the repo root.
+
 The script builds `localhost/blombooru-rs-gpu:latest` from `Containerfile.gpu`
 using your host UID/GID as `PUID`/`PGID`, and installs `blombooru-gpu.build`
 plus a `blombooru.container` unit containing:
