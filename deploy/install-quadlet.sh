@@ -19,6 +19,8 @@ fi
 
 APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 PERSISTENT_ROOT="${PERSISTENT_ROOT:-$(dirname "$APP_DIR")}"
+HOST_UID="$(id -u)"
+HOST_GID="$(id -g)"
 
 mkdir -p "$PERSISTENT_ROOT/data" \
     "$PERSISTENT_ROOT/media/original" \
@@ -46,7 +48,10 @@ done
 
 # Keep the build context in app/ and persistent files in the sibling data/
 # and media/ directories, regardless of where this package was copied.
-sed -i "s|^SetWorkingDirectory=.*|SetWorkingDirectory=$APP_DIR|" \
+sed -i \
+    -e "s|^SetWorkingDirectory=.*|SetWorkingDirectory=$APP_DIR|" \
+    -e "s|__PUID__|$HOST_UID|g" \
+    -e "s|__PGID__|$HOST_GID|g" \
     "$UNIT_DIR/blombooru.build"
 sed -i \
     -e "s|^Volume=/srv/blombooru/data:.*|Volume=$PERSISTENT_ROOT/data:/data:Z|" \

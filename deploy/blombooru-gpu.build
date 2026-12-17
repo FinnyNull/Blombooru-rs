@@ -5,6 +5,8 @@ Description=Build the Blombooru Rust GPU container image
 ImageTag=localhost/blombooru-rs-gpu:latest
 File=Containerfile.gpu
 SetWorkingDirectory=/srv/blombooru/app
+BuildArg=PUID=__PUID__
+BuildArg=PGID=__PGID__
 
 [Service]
 Type=oneshot
