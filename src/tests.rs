@@ -35,6 +35,16 @@ fn password_hashes_round_trip() {
 }
 
 #[test]
+fn verifies_and_flags_legacy_python_password_hash() {
+    let legacy = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff$86aefdbdc9af283e541aec8b2464e7610aa9b02603047e0bbf0f14198b705cb8";
+    assert!(verify_password("correct horse battery staple", legacy));
+    assert!(!verify_password("wrong password", legacy));
+    assert!(crate::auth::is_legacy_password_hash(legacy));
+    let current = hash_password("correct horse battery staple").unwrap();
+    assert!(!crate::auth::is_legacy_password_hash(&current));
+}
+
+#[test]
 fn sanitizes_upload_filenames() {
     assert_eq!(sanitize_filename("../../cats/photo:1.jpg"), "photo_1.jpg");
     assert_eq!(sanitize_filename(".."), "upload");
