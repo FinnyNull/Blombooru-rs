@@ -82,30 +82,41 @@ fn generate_thumbnail(state: &AppState, row: &MediaRow, target: &Path) -> AppRes
     let source = resolve_media_path(state, &row.path)?;
     if row.file_type == "video" {
         generate_video_thumbnail(&source, target)?;
-    } else {
-        let display_source = if matches!(
-            crate::media::extension(&row.filename).as_str(),
-            "heic" | "heif" | "avif"
-        ) {
-            if let Some(transcoded) = &row.transcoded_path {
-                resolve_media_path(state, transcoded)?
-            } else {
-                let transcoded = state
-                    .inner
-                    .config
-                    .media_dir
-                    .join("transcoded")
-                    .join(format!("{}.jpg", row.hash));
-                crate::media::transcode_heic(&source, &transcoded)?;
-                transcoded
-            }
-        } else {
-            source
-        };
-        let image =
-            load_image(&display_source).map_err(|error| AppError::BadRequest(error.to_string()))?;
-        crate::media::write_thumbnail_webp(&image, target)?;
+        return Ok(());
     }
+
+    // A cached 1600 px preview is much cheaper to decode than a full-size
+    // original and still has far more than 400 px of detail for a thumbnail.
+    let cached_preview = preview_cache_path(state, &row.hash);
+    if cached_preview.is_file() {
+        if let Ok(image) = load_image(&cached_preview) {
+            crate::media::write_thumbnail_webp(&image, target)?;
+            return Ok(());
+        }
+    }
+
+    let display_source = if matches!(
+        crate::media::extension(&row.filename).as_str(),
+        "heic" | "heif" | "avif"
+    ) {
+        if let Some(transcoded) = &row.transcoded_path {
+            resolve_media_path(state, transcoded)?
+        } else {
+            let transcoded = state
+                .inner
+                .config
+                .media_dir
+                .join("transcoded")
+                .join(format!("{}.jpg", row.hash));
+            crate::media::transcode_heic(&source, &transcoded)?;
+            transcoded
+        }
+    } else {
+        source
+    };
+    let image =
+        load_image(&display_source).map_err(|error| AppError::BadRequest(error.to_string()))?;
+    crate::media::write_thumbnail_webp(&image, target)?;
     Ok(())
 }
 
@@ -334,7 +345,7 @@ pub async fn preview_cache(state: &AppState, handle: Option<&JobHandle>) -> AppR
                 }
             }
         })
-        .buffer_unordered(8)
+        .buffer_unordered(crate::media::thumbnail_worker_count())
         .for_each(|_| async {})
         .await;
 

@@ -9,8 +9,10 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - "Generate missing thumbnails", "Regenerate all thumbnails", and demo-mode
-  thumbnail jobs now process files in parallel across available CPU cores
-  (2-8 workers) instead of sequentially on one core.
+  thumbnail jobs now use 4 parallel workers instead of a single core. Jobs
+  reuse cached 1600 px previews when present, avoid RGBA conversion for RGB
+  WebP encoding, and stream non-JXL image decoding without buffering the full
+  compressed file.
 
 ## [0.1.34] - 2026-12-17
 
