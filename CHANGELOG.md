@@ -23,6 +23,9 @@ All notable changes to this project are documented here. The format follows
   instead of running `sudo chown -R` on `PERSISTENT_ROOT`, and the GPU installer
   no longer adds SELinux `:Z` relabeling to the `data` and `media` mounts of the
   `SecurityLabelDisable=true` GPU container.
+- Cancelling or leaving an upload session while scanned untracked media is
+  still being added no longer deletes the original files under `media/original`;
+  session cleanup only removes files staged inside the upload session directory.
 
 ## [0.1.32] - 2026-12-15
 

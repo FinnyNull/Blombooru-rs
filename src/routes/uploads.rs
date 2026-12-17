@@ -98,8 +98,11 @@ async fn delete_session(
     uri: Uri,
 ) -> AppResult<Json<Value>> {
     require_write(&state, &headers, &uri).await?;
+    // Only remove files copied into the session staging area. Untracked
+    // in-place imports set `source_path` and point `staged_path` at the
+    // original library file, which must survive cancelling/reloading the scan.
     let paths = sqlx::query_scalar::<_, String>(
-        "SELECT staged_path FROM upload_items WHERE session_id = $1",
+        "SELECT staged_path FROM upload_items WHERE session_id = $1 AND source_path IS NULL",
     )
     .bind(session_id)
     .fetch_all(state.pool()?)
