@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct MediaRow {
     id: i64,
     filename: String,
@@ -82,30 +82,41 @@ fn generate_thumbnail(state: &AppState, row: &MediaRow, target: &Path) -> AppRes
     let source = resolve_media_path(state, &row.path)?;
     if row.file_type == "video" {
         generate_video_thumbnail(&source, target)?;
-    } else {
-        let display_source = if matches!(
-            crate::media::extension(&row.filename).as_str(),
-            "heic" | "heif" | "avif"
-        ) {
-            if let Some(transcoded) = &row.transcoded_path {
-                resolve_media_path(state, transcoded)?
-            } else {
-                let transcoded = state
-                    .inner
-                    .config
-                    .media_dir
-                    .join("transcoded")
-                    .join(format!("{}.jpg", row.hash));
-                crate::media::transcode_heic(&source, &transcoded)?;
-                transcoded
-            }
-        } else {
-            source
-        };
-        let image =
-            load_image(&display_source).map_err(|error| AppError::BadRequest(error.to_string()))?;
-        crate::media::write_thumbnail_webp(&image, target)?;
+        return Ok(());
     }
+
+    // A cached 1600 px preview is much cheaper to decode than a full-size
+    // original and still has far more than 400 px of detail for a thumbnail.
+    let cached_preview = preview_cache_path(state, &row.hash);
+    if cached_preview.is_file() {
+        if let Ok(image) = load_image(&cached_preview) {
+            crate::media::write_thumbnail_webp(&image, target)?;
+            return Ok(());
+        }
+    }
+
+    let display_source = if matches!(
+        crate::media::extension(&row.filename).as_str(),
+        "heic" | "heif" | "avif"
+    ) {
+        if let Some(transcoded) = &row.transcoded_path {
+            resolve_media_path(state, transcoded)?
+        } else {
+            let transcoded = state
+                .inner
+                .config
+                .media_dir
+                .join("transcoded")
+                .join(format!("{}.jpg", row.hash));
+            crate::media::transcode_heic(&source, &transcoded)?;
+            transcoded
+        }
+    } else {
+        source
+    };
+    let image =
+        load_image(&display_source).map_err(|error| AppError::BadRequest(error.to_string()))?;
+    crate::media::write_thumbnail_webp(&image, target)?;
     Ok(())
 }
 
@@ -115,22 +126,14 @@ pub async fn thumbnails(
     handle: Option<&JobHandle>,
 ) -> AppResult<Value> {
     let rows = media_rows(state).await?;
-    let pool = state.inner.pool.as_ref().ok_or(AppError::NotFound)?;
-    let mut generated = 0i64;
-    let mut skipped = 0i64;
-    let mut failed = 0i64;
-    let mut orphans_deleted = 0i64;
-
+    let total = rows.len() as i64;
+    let skipped = Arc::new(AtomicI64::new(0));
+    let failed = Arc::new(AtomicI64::new(0));
+    let generated = Arc::new(AtomicI64::new(0));
     let mut registered = HashSet::new();
-    for (index, row) in rows.iter().enumerate() {
-        if let Some(handle) = handle {
-            handle.progress(
-                index as i64 + 1,
-                rows.len() as i64,
-                Some(&row.filename),
-                json!({ "generated": generated, "skipped": skipped, "failed": failed }),
-            );
-        }
+    let mut work = Vec::new();
+
+    for row in rows {
         let target = thumbnail_path(state, &row.hash, &row.file_type);
         registered.insert(target.clone());
         let expected_relative = target
@@ -143,7 +146,7 @@ pub async fn thumbnails(
         // the stored path matches the hash-derived path exactly.
         let correct_path = row.thumbnail_path.as_deref() == Some(expected_relative.as_str());
         if !regenerate_all && correct_path && target.exists() {
-            skipped += 1;
+            skipped.fetch_add(1, Ordering::Relaxed);
             continue;
         }
         if let Some(relative) = &row.thumbnail_path {
@@ -151,27 +154,71 @@ pub async fn thumbnails(
                 let _ = std::fs::remove_file(existing);
             }
         }
-        match generate_thumbnail(state, row, &target) {
-            Ok(()) => {
-                let relative = expected_relative.as_str();
-                sqlx::query("UPDATE media SET thumbnail_path = $1 WHERE id = $2")
-                    .bind(relative)
-                    .bind(row.id)
-                    .execute(pool)
-                    .await?;
-                generated += 1;
+        work.push((row, target, expected_relative));
+    }
+
+    let workers = crate::media::thumbnail_worker_count();
+    let completed = Arc::new(AtomicI64::new(skipped.load(Ordering::Relaxed)));
+    let results = stream::iter(work)
+        .map(|(row, target, expected_relative)| {
+            let state = state.clone();
+            let handle = handle.cloned();
+            let generated = Arc::clone(&generated);
+            let failed = Arc::clone(&failed);
+            let skipped = Arc::clone(&skipped);
+            let completed = Arc::clone(&completed);
+            async move {
+                let filename = row.filename.clone();
+                let id = row.id;
+                let target_for_generate = target.clone();
+                let state_for_generate = state.clone();
+                let outcome = tokio::task::spawn_blocking(move || {
+                    generate_thumbnail(&state_for_generate, &row, &target_for_generate)
+                })
+                .await;
+                let pool = state.pool()?;
+                match outcome {
+                    Ok(Ok(())) => {
+                        sqlx::query("UPDATE media SET thumbnail_path = $1 WHERE id = $2")
+                            .bind(&expected_relative)
+                            .bind(id)
+                            .execute(pool)
+                            .await?;
+                        generated.fetch_add(1, Ordering::Relaxed);
+                    }
+                    Ok(Err(_)) | Err(_) => {
+                        sqlx::query("UPDATE media SET thumbnail_path = NULL WHERE id = $1")
+                            .bind(id)
+                            .execute(pool)
+                            .await?;
+                        failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                let done = completed.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(handle) = &handle {
+                    handle.progress(
+                        done,
+                        total,
+                        Some(&filename),
+                        json!({
+                            "generated": generated.load(Ordering::Relaxed),
+                            "skipped": skipped.load(Ordering::Relaxed),
+                            "failed": failed.load(Ordering::Relaxed),
+                        }),
+                    );
+                }
+                Ok::<(), AppError>(())
             }
-            Err(_) => {
-                sqlx::query("UPDATE media SET thumbnail_path = NULL WHERE id = $1")
-                    .bind(row.id)
-                    .execute(pool)
-                    .await?;
-                failed += 1;
-            }
-        }
+        })
+        .buffer_unordered(workers)
+        .collect::<Vec<AppResult<()>>>()
+        .await;
+    for result in results {
+        result?;
     }
 
     let thumb_dir = state.inner.config.media_dir.join("thumbnails");
+    let mut orphans_deleted = 0i64;
     for entry in walkdir::WalkDir::new(thumb_dir) {
         let Ok(entry) = entry else { continue };
         let path = entry.path();
@@ -180,8 +227,20 @@ pub async fn thumbnails(
         }
     }
 
+    let generated = generated.load(Ordering::Relaxed);
+    let skipped = skipped.load(Ordering::Relaxed);
+    let failed = failed.load(Ordering::Relaxed);
+    if let Some(handle) = handle {
+        handle.progress(
+            total,
+            total,
+            None,
+            json!({ "generated": generated, "skipped": skipped, "failed": failed }),
+        );
+    }
+
     Ok(json!({
-        "total": rows.len(),
+        "total": total,
         "generated": generated,
         "skipped": skipped,
         "failed": failed,
@@ -286,7 +345,7 @@ pub async fn preview_cache(state: &AppState, handle: Option<&JobHandle>) -> AppR
                 }
             }
         })
-        .buffer_unordered(8)
+        .buffer_unordered(crate::media::thumbnail_worker_count())
         .for_each(|_| async {})
         .await;
 

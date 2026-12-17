@@ -124,15 +124,25 @@ pub fn image_dimensions(path: &Path) -> image::ImageResult<(u32, u32)> {
 }
 
 pub fn load_image(path: &Path) -> image::ImageResult<image::DynamicImage> {
-    let bytes = std::fs::read(path).map_err(image::ImageError::IoError)?;
     // The `image` crate cannot decode JPEG XL, so detect the container
     // signature or bare codestream regardless of the file name/extension.
-    let is_jxl = bytes.starts_with(&[0xff, 0x0a]) || (bytes.len() >= 8 && &bytes[4..8] == b"JXL ");
+    let mut header = [0u8; 12];
+    let read = {
+        let mut file = File::open(path).map_err(image::ImageError::IoError)?;
+        std::io::Read::read(&mut file, &mut header).map_err(image::ImageError::IoError)?
+    };
+    let is_jxl =
+        header[..read].starts_with(&[0xff, 0x0a]) || (read >= 8 && &header[4..8] == b"JXL ");
     if is_jxl {
+        let bytes = std::fs::read(path).map_err(image::ImageError::IoError)?;
         let decoder = jxl_oxide::integration::JxlDecoder::new(std::io::Cursor::new(bytes))?;
         return image::DynamicImage::from_decoder(decoder);
     }
-    image::load_from_memory(&bytes)
+    image::ImageReader::open(path)
+        .map_err(image::ImageError::IoError)?
+        .with_guessed_format()
+        .map_err(image::ImageError::IoError)?
+        .decode()
 }
 
 /// A thumbnail produced while an upload was staged. Reusing it at commit
@@ -536,10 +546,34 @@ pub(crate) fn encode_avif(image: &image::DynamicImage, quality: u8) -> AppResult
 
 /// Encode a dynamic image as lossy WebP using the bundled libwebp.
 pub(crate) fn encode_webp(image: &image::DynamicImage, quality: f32) -> AppResult<Vec<u8>> {
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    let encoder = webp::Encoder::from_rgba(rgba.as_raw(), width, height);
-    Ok(encoder.encode(quality).to_vec())
+    let encoded = match image {
+        image::DynamicImage::ImageRgb8(buffer) => webp::Encoder::new(
+            buffer.as_raw(),
+            webp::PixelLayout::Rgb,
+            buffer.width(),
+            buffer.height(),
+        )
+        .encode(quality),
+        image::DynamicImage::ImageRgba8(buffer) => webp::Encoder::new(
+            buffer.as_raw(),
+            webp::PixelLayout::Rgba,
+            buffer.width(),
+            buffer.height(),
+        )
+        .encode(quality),
+        other => {
+            let rgba = other.to_rgba8();
+            let (width, height) = rgba.dimensions();
+            webp::Encoder::new(rgba.as_raw(), webp::PixelLayout::Rgba, width, height)
+                .encode(quality)
+        }
+    };
+    Ok(encoded.to_vec())
+}
+
+/// Number of parallel workers used for batch thumbnail generation.
+pub(crate) fn thumbnail_worker_count() -> usize {
+    4
 }
 
 /// Write a 400 px WebP thumbnail, preserving alpha and discarding metadata.

@@ -21,6 +21,14 @@ All notable changes to this project are documented here. The format follows
   hierarchy, tag implications, booru configurations and custom theme metadata,
   and the onboarding page can restore a full backup ZIP directly.
 
+### Changed
+
+- "Generate missing thumbnails", "Regenerate all thumbnails", and demo-mode
+  thumbnail jobs now use 4 parallel workers instead of a single core. Jobs
+  reuse cached 1600 px previews when present, avoid RGBA conversion for RGB
+  WebP encoding, and stream non-JXL image decoding without buffering the full
+  compressed file.
+
 ### Fixed
 
 - Custom theme export now produces a classic-compatible `.blombooru-theme` ZIP
