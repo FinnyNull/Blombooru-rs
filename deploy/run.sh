@@ -22,7 +22,10 @@ mkdir -p "$PERSISTENT_ROOT/data" \
     "$PERSISTENT_ROOT/media/thumbnails" \
     "$PERSISTENT_ROOT/media/transcoded"
 
-podman build -t localhost/blombooru-rs:latest .
+HOST_UID="$(id -u)"
+HOST_GID="$(id -g)"
+podman build --build-arg "PUID=$HOST_UID" --build-arg "PGID=$HOST_GID" \
+    -t localhost/blombooru-rs:latest .
 
 podman rm -f blombooru >/dev/null 2>&1 || true
 
@@ -31,7 +34,7 @@ podman run -d \
     --restart unless-stopped \
     --userns keep-id \
     --pull never \
-    --user "$(id -u):$(id -g)" \
+    --user "$HOST_UID:$HOST_GID" \
     -p "${APP_PORT}:8080" \
     -v "$PERSISTENT_ROOT/data:/data:Z" \
     -v "$PERSISTENT_ROOT/media:/media:Z" \

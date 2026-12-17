@@ -197,12 +197,13 @@ journalctl --user -u blombooru.service -f
 ```
 
 The installer configures `blombooru.build` to use the directory containing
-`install-quadlet.sh` as the build context, then starts the generated build and
-container services. `blombooru.container` runs as your host UID/GID with the
-`data` and `media` bind mounts under `/srv/blombooru`. The
-container uses `UserNS=keep-id` so your host UID/GID remain unchanged inside the
-container and can write to those mounts. It also uses `Pull=never`, so it only
-runs the locally built image and never tries to contact a registry for it.
+`install-quadlet.sh` as the build context and passes your host UID/GID as
+`PUID`/`PGID` build arguments, then starts the generated build and container
+services. `blombooru.container` runs as your host UID/GID with the `data` and
+`media` bind mounts under `/srv/blombooru`. The container uses `UserNS=keep-id`
+so your host UID/GID remain unchanged inside the container and can write to
+those mounts. It also uses `Pull=never`, so it only runs the locally built image
+and never tries to contact a registry for it.
 
 If the installer reports that an existing `blombooru` container could not be
 removed, run `podman rm -f blombooru` manually and resolve that error before
@@ -271,7 +272,8 @@ cp .env.example .env
 sh run.sh
 ```
 
-`run.sh` builds the image and starts the container using plain Podman commands.
+`run.sh` builds the image with your host UID/GID and starts the container using
+plain Podman commands.
 
 If you prefer `podman compose`, install a provider first:
 
@@ -294,8 +296,8 @@ sed -i "s/^PUID=.*/PUID=$(id -u)/; s/^PGID=.*/PGID=$(id -g)/" .env
 podman compose up -d --build
 ```
 
-The Compose file builds the image with `PUID`/`PGID` (default `1000:1000`)
-and runs the web container as that user, so the named `data` and `media`
+The Compose file builds the image with `PUID`/`PGID` (set to `id -u`/`id -g`
+above) and runs the web container as that user, so the named `data` and `media`
 volumes are initialized with matching ownership. It uses `label=disable` so
 SELinux hosts do not block volume access; remove that option if your setup
 requires labeling.

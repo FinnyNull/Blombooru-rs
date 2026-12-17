@@ -5,6 +5,8 @@ Description=Build the Blombooru Rust container image
 ImageTag=localhost/blombooru-rs:latest
 File=Containerfile
 SetWorkingDirectory=/srv/blombooru/app
+BuildArg=PUID=__PUID__
+BuildArg=PGID=__PGID__
 
 [Service]
 Type=oneshot

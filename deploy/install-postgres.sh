@@ -4,6 +4,8 @@ set -eu
 
 APP_DIR="${APP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 PERSISTENT_ROOT="${PERSISTENT_ROOT:-$(dirname "$APP_DIR")}"
+HOST_UID="$(id -u)"
+HOST_GID="$(id -g)"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd"
 ENV_FILE="$APP_DIR/.env"
 
@@ -92,7 +94,11 @@ for unit in blombooru.container blombooru-postgres.container; do
         -e "s|^Volume=/srv/blombooru/pgdata:.*|Volume=$PERSISTENT_ROOT/pgdata:/var/lib/postgresql/data:Z|" \
         "$UNIT_DIR/$unit"
 done
-sed -i "s|^SetWorkingDirectory=.*|SetWorkingDirectory=$APP_DIR|" "$UNIT_DIR/blombooru.build"
+sed -i \
+    -e "s|^SetWorkingDirectory=.*|SetWorkingDirectory=$APP_DIR|" \
+    -e "s|__PUID__|$HOST_UID|g" \
+    -e "s|__PGID__|$HOST_GID|g" \
+    "$UNIT_DIR/blombooru.build"
 
 systemctl --user daemon-reload
 systemctl --user reset-failed blombooru-build.service blombooru-postgres.service blombooru.service >/dev/null 2>&1 || true

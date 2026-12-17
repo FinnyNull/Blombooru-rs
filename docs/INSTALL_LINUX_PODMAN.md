@@ -117,7 +117,7 @@ The installer:
   - `blombooru.network`
   - `blombooru-postgres.container` (PostgreSQL 17)
   - `blombooru.container` (from `blombooru-db.container`)
-  - `blombooru.build` (builds `localhost/blombooru-rs:latest` from the package `Containerfile`)
+  - `blombooru.build` (builds `localhost/blombooru-rs:latest` from the package `Containerfile`, passing your host UID/GID as `PUID`/`PGID`)
 - force-syncs the PostgreSQL password so an existing `pgdata/` works with a regenerated `.env`,
 - runs the database migrations automatically at app startup,
 - starts the services and enables lingering.
@@ -317,7 +317,8 @@ sh install-postgres-gpu.sh
 ```
 
 The script builds `localhost/blombooru-rs-gpu:latest` from `Containerfile.gpu`
-and installs `blombooru-gpu.build` plus a `blombooru.container` unit containing:
+using your host UID/GID as `PUID`/`PGID`, and installs `blombooru-gpu.build`
+plus a `blombooru.container` unit containing:
 
 ```ini
 AddDevice=nvidia.com/gpu=all

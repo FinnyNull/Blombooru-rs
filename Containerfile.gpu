@@ -31,8 +31,9 @@ RUN cargo build --release --locked --bin blombooru-rs
 # 9.x line with Pascal kernels. Do not float either to latest without
 # rechecking older-GPU support (verified with cuobjdump --list-elf).
 FROM docker.io/library/ubuntu:24.04 AS runtime
-# Default to UID/GID 1000 (the first regular user on most Linux hosts).
-# Override with --build-arg PUID=<uid> --build-arg PGID=<gid>.
+# Default to UID/GID 1000 for standalone builds. The installers and run.sh
+# pass the installing user's UID/GID; override with
+# --build-arg PUID=<uid> --build-arg PGID=<gid>.
 ARG PUID=1000
 ARG PGID=1000
 # ubuntu:24.04 ships an "ubuntu" user/group at UID/GID 1000; remove it below
@@ -84,7 +85,8 @@ COPY LICENSE ACKNOWLEDGEMENTS.md /app/
 COPY migrations /app/migrations
 RUN chmod +x /app/blombooru-rs
 
-# Default to appuser (uid 1000, overridable with --build-arg PUID/PGID) like the
+# Default to appuser (uid 1000 for standalone builds, overridable with
+# --build-arg PUID/PGID; the installers pass the host user's UID/GID) like the
 # other images so named volumes initialized from this image stay writable. The
 # GPU Quadlet template deliberately overrides this with User=0: in rootless
 # Podman that maps container root to the host user, so bind-mounted files stay

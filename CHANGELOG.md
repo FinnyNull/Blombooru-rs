@@ -8,12 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- Container images now create `appuser` with UID/GID `1000:1000` (the first
-  regular user on most Linux hosts) instead of `10001:10001`. The Compose
-  deployment reads `PUID`/`PGID` from `.env` (default `1000`) for both the
-  image build and the runtime user, so deployments can still choose a
-  different owner. Existing volumes created by older images need a one-time
-  `chown` after upgrading.
+- Container images created by the installers, `run.sh`, and Compose use the
+  installing user's UID/GID for `appuser` instead of a hardcoded `1000:1000`.
+  Quadlet build units, Compose, and `run.sh` pass `PUID`/`PGID` to the image
+  build; Compose reads them from `.env` (`id -u` / `id -g`). Existing volumes
+  created by older images need a one-time `chown` after upgrading if ownership
+  changed.
 
 ## [0.1.32] - 2026-12-15
 

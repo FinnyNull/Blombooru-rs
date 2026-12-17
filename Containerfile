@@ -20,8 +20,9 @@ COPY frontend ./frontend
 RUN cargo build --release --locked --bin blombooru-rs
 
 FROM docker.io/library/debian:trixie-slim AS runtime
-# Default to UID/GID 1000 (the first regular user on most Linux hosts).
-# Override with --build-arg PUID=<uid> --build-arg PGID=<gid>.
+# Default to UID/GID 1000 for standalone builds. The installers and run.sh
+# pass the installing user's UID/GID; override with
+# --build-arg PUID=<uid> --build-arg PGID=<gid>.
 ARG PUID=1000
 ARG PGID=1000
 RUN apt-get update \

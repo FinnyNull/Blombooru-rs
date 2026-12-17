@@ -135,6 +135,7 @@ More in [docs/Gallery.md](docs/Gallery.md).
 git clone https://github.com/FinnyNull/Blombooru-rs.git
 cd blombooru-rs
 cp .env.example .env
+sed -i "s/^PUID=.*/PUID=$(id -u)/; s/^PGID=.*/PGID=$(id -g)/" .env
 # Set POSTGRES_PASSWORD and SECRET_KEY (openssl rand -hex 32);
 # set DATABASE_URL in .env only to use an external PostgreSQL.
 # Existing .env files must add DB_HOST=db and DB_PORT=5432 (the bundled
@@ -142,11 +143,10 @@ cp .env.example .env
 podman compose up -d --build
 ```
 
-The web container runs as UID/GID `1000:1000` by default, matching the first
-regular user on most Linux hosts. To run as a different user, set `PUID` and
-`PGID` in `.env` and rebuild with `--build`; Compose passes them to the image
-build so the data/media directories and named volumes are initialized with that
-ownership.
+The web container runs as your host user's UID/GID (`PUID`/`PGID` in `.env`).
+To run as a different user, set `PUID` and `PGID` in `.env` and rebuild with
+`--build`; Compose passes them to the image build so the data/media directories
+and named volumes are initialized with that ownership.
 
 Open <http://localhost:8080>. On first visit, paste the onboarding token printed
 in the logs or stored in `data/setup_token`.
@@ -165,7 +165,7 @@ If you previously ran a Compose install whose data/media volumes were created
 with different ownership (for example by the old `10001:10001` image, or before
 changing `PUID`/`PGID`), chown them once — existing volumes do not pick up the
 image's ownership automatically:
-`docker run --rm -v <project>_data:/data alpine chown -R 1000:1000 /data`
+`docker run --rm -v <project>_data:/data alpine chown -R "$(id -u):$(id -g)" /data`
 (using your `PUID:PGID`, and the same for the media volume), or recreate the
 volumes. Setting `SECRET_KEY` in `.env` also avoids the `secret.key` file
 entirely.
@@ -221,7 +221,7 @@ option; the most common ones:
 | `DATABASE_URL` | PostgreSQL connection string; unset enables local gallery mode |
 | `SECRET_KEY` | JWT signing key, 32+ characters (generated and persisted if empty) |
 | `POSTGRES_PASSWORD` | Database password for the Compose stack |
-| `PUID` / `PGID` | UID/GID the Compose container runs as (default `1000`; rebuild after changing) |
+| `PUID` / `PGID` | Host UID/GID the Compose container runs as (`id -u` / `id -g`; rebuild after changing) |
 | `APP_PORT` / `PORT` | Published / listen port (default `8080`) |
 | `HOST` | Bind address; demo mode is forced to loopback |
 | `DATA_DIR`, `MEDIA_DIR` | Persistent data and media roots |
