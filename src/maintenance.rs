@@ -312,28 +312,11 @@ pub async fn relink(state: &AppState, handle: Option<&JobHandle>) -> AppResult<V
         }));
     }
 
-    let base = media_root.join("original");
-    let mut candidates: Vec<(String, PathBuf, u64, i64)> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for folder in ["Images", "Video"] {
-        for entry in walkdir::WalkDir::new(base.join(folder))
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.file_type().is_file())
-        {
-            let path = entry.path().to_path_buf();
-            let Some((size, mtime)) = crate::hash_index::file_stamp(&path) else {
-                continue;
-            };
-            let relative = path
-                .strip_prefix(&media_root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            seen.insert(relative.clone());
-            candidates.push((relative, path, size, mtime));
-        }
-    }
+    let candidates = crate::hash_index::original_files(&media_root);
+    let seen = candidates
+        .iter()
+        .map(|(relative, ..)| relative.clone())
+        .collect::<HashSet<_>>();
 
     let data_dir = state.inner.config.data_dir.clone();
     let mut index = crate::hash_index::HashIndex::load(&data_dir);

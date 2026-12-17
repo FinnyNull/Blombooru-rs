@@ -367,7 +367,6 @@ async fn scan_media(
     crate::auth::require_admin(&state, &headers, &uri).await?;
     let pool = state.pool()?;
     let media_root = state.inner.media_root.clone();
-    let base = media_root.join("original");
     let tracked_hashes = sqlx::query_scalar::<_, String>("SELECT hash FROM media")
         .fetch_all(pool)
         .await?
@@ -383,31 +382,16 @@ async fn scan_media(
     // files whose (size, mtime) is not already in the cache.
     let mut candidates: Vec<(String, std::path::PathBuf, u64, i64)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for folder in ["Images", "Video"] {
-        for entry in walkdir::WalkDir::new(base.join(folder))
-            .into_iter()
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| entry.file_type().is_file())
-        {
-            let path = entry.path().to_path_buf();
-            let filename = path
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or("");
-            if crate::media::media_type(filename, "").is_none() {
-                continue;
-            }
-            let Some((size, mtime)) = crate::hash_index::file_stamp(&path) else {
-                continue;
-            };
-            let relative = path
-                .strip_prefix(&media_root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            seen.insert(relative.clone());
-            candidates.push((relative, path, size, mtime));
+    for (relative, path, size, mtime) in crate::hash_index::original_files(&media_root) {
+        let filename = path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
+        if crate::media::media_type(filename, "").is_none() {
+            continue;
         }
+        seen.insert(relative.clone());
+        candidates.push((relative, path, size, mtime));
     }
 
     let data_dir = state.inner.config.data_dir.clone();
