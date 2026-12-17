@@ -253,6 +253,10 @@ To go back to the database-free gallery, run `sh install-quadlet.sh` again.
 
 ## Migrating from the Python Blombooru database
 
+For a complete step-by-step walkthrough (full backup ZIP restore, database
+migration, settings/themes/background and troubleshooting) see
+[`IMPORT_FROM_BLOMBOORU.md`](IMPORT_FROM_BLOMBOORU.md).
+
 `migrate-from-python.sh` copies an existing upstream Python Blombooru
 PostgreSQL database into the Blombooru-rs schema. It preserves media rows,
 tags and AI tags, tag aliases and implications, albums, users, API keys and

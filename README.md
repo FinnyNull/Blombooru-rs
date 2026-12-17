@@ -234,8 +234,10 @@ users and API keys without touching the legacy `blombooru_*` tables. Pass
 the originals to SHA-256 for the Rust schema. Restart the app and log in with
 the old username/password; legacy PBKDF2 hashes are upgraded to Argon2 on first
 login. On a fresh install, the onboarding page's **Import Backup** panel can
-also restore a classic full backup ZIP. See `deploy/README-LINUX.md` (or
-`README-LINUX.md` in release packages) for connection options and details.
+also restore a classic full backup ZIP. See
+`deploy/IMPORT_FROM_BLOMBOORU.md` (or `IMPORT_FROM_BLOMBOORU.md` in release
+packages) for the complete user walkthrough, and `deploy/README-LINUX.md` for
+connection options and details.
 
 ## Configuration
 

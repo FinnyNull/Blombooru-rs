@@ -16,6 +16,9 @@ All notable changes to this project are documented here. The format follows
   Supports `--dry-run` and an original-file existence check.
 - Login accepts legacy Python PBKDF2-SHA256 password hashes and transparently
   upgrades them to Argon2 after the first successful login.
+- Added `deploy/IMPORT_FROM_BLOMBOORU.md`, a step-by-step guide for importing
+  a classic Blombooru library, settings, themes, background and booru
+  credentials into Blombooru-rs (also shipped in release packages).
 - Full backup import now restores classic/Rust media rows (SHA-256 hashes,
   paths, metadata, tags and implied tags), parent/child links, albums and
   hierarchy, tag implications, booru configurations and custom theme metadata,

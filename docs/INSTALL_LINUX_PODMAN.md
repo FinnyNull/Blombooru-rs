@@ -375,6 +375,9 @@ the GPU image.
 
 ## 9. Migrating from the Python Blombooru database
 
+For a complete user walkthrough see `IMPORT_FROM_BLOMBOORU.md` in the app
+package (or `deploy/IMPORT_FROM_BLOMBOORU.md` in a source checkout).
+
 Run `migrate-from-python.sh` from the app directory to copy an existing Python
 Blombooru PostgreSQL database into the Rust schema without rescanning or
 re-running AI tagging. The script is also included in release packages. The
