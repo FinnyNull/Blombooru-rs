@@ -2,6 +2,7 @@ mod ai_tagger;
 mod auth;
 mod backup;
 mod cache;
+mod classic_import;
 mod config;
 mod custom_background;
 mod custom_themes;
@@ -47,6 +48,17 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
 async fn main() -> AppResult<()> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("migrate-classic") {
+        match crate::classic_import::run_cli(&args[2..]).await {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()

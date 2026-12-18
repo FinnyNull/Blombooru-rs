@@ -33,7 +33,82 @@ pub fn hash_password(password: &str) -> AppResult<String> {
         .to_string())
 }
 
+/// Classic Python Blombooru stored PBKDF2-HMAC-SHA256 hashes as
+/// `<64-hex-char salt>$<64-hex-char hash>` with 100,000 iterations.
+fn parse_legacy_pbkdf2_hash(encoded: &str) -> Option<(&str, &str)> {
+    let (salt, hash) = encoded.split_once('$')?;
+    if salt.len() != 64
+        || hash.len() != 64
+        || !salt.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some((salt, hash))
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut key_block = [0u8; 64];
+    if key.len() > 64 {
+        let mut hasher = Sha256::new();
+        hasher.update(key);
+        key_block[..32].copy_from_slice(&hasher.finalize());
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner_pad = [0x36u8; 64];
+    let mut outer_pad = [0x5cu8; 64];
+    for index in 0..64 {
+        inner_pad[index] ^= key_block[index];
+        outer_pad[index] ^= key_block[index];
+    }
+    let mut inner = Sha256::new();
+    inner.update(inner_pad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(outer_pad);
+    outer.update(inner_hash);
+    outer.finalize().into()
+}
+
+fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    let mut salt_block = Vec::with_capacity(salt.len() + 4);
+    salt_block.extend_from_slice(salt);
+    salt_block.extend_from_slice(&1u32.to_be_bytes());
+    let mut block = hmac_sha256(password, &salt_block);
+    let mut derived = block;
+    for _ in 1..iterations {
+        block = hmac_sha256(password, &block);
+        for (accumulator, byte) in derived.iter_mut().zip(block.iter()) {
+            *accumulator ^= *byte;
+        }
+    }
+    derived
+}
+
+fn verify_legacy_pbkdf2(password: &str, salt: &str, expected_hex: &str) -> bool {
+    const ITERATIONS: u32 = 100_000;
+    let Ok(expected) = hex::decode(expected_hex) else {
+        return false;
+    };
+    let derived = pbkdf2_sha256(password.as_bytes(), salt.as_bytes(), ITERATIONS);
+    expected.len() == derived.len()
+        && expected
+            .iter()
+            .zip(derived.iter())
+            .fold(0u8, |diff, (left, right)| diff | (left ^ right))
+            == 0
+}
+
+pub fn is_legacy_password_hash(encoded: &str) -> bool {
+    parse_legacy_pbkdf2_hash(encoded).is_some()
+}
+
 pub fn verify_password(password: &str, encoded: &str) -> bool {
+    if let Some((salt, expected_hex)) = parse_legacy_pbkdf2_hash(encoded) {
+        return verify_legacy_pbkdf2(password, salt, expected_hex);
+    }
     PasswordHash::new(encoded).ok().is_some_and(|hash| {
         Argon2::default()
             .verify_password(password.as_bytes(), &hash)

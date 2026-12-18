@@ -186,19 +186,31 @@ async fn login(
         None => dummy_password_hash().to_owned(),
     };
     let password = payload.password.clone();
-    let valid =
+    let valid = {
+        let password = password.clone();
         match tokio::task::spawn_blocking(move || verify_password(&password, &encoded)).await {
             Ok(valid) => valid,
             Err(error) => {
                 crate::login_limiter::attempt_failed(&ip);
                 return Err(AppError::Internal(error.to_string()));
             }
-        };
+        }
+    };
     let Some(user) = user.filter(|_| valid) else {
         crate::login_limiter::attempt_failed(&ip);
         return Err(AppError::Unauthorized);
     };
     crate::login_limiter::clear(&ip);
+    if crate::auth::is_legacy_password_hash(&user.password_hash) {
+        let upgrade = tokio::task::spawn_blocking(move || hash_password(&password)).await;
+        if let Ok(Ok(new_hash)) = upgrade {
+            let _ = sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
+                .bind(new_hash)
+                .bind(user.id)
+                .execute(pool)
+                .await;
+        }
+    }
     let token = create_token(&state, &user.username, user.token_version)?;
     let mut response = (
         StatusCode::OK,
