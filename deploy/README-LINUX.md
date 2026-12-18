@@ -251,6 +251,30 @@ journalctl --user -u blombooru-postgres.service -f
 
 To go back to the database-free gallery, run `sh install-quadlet.sh` again.
 
+## Importing from classic Blombooru (production)
+
+`migrate-from-classic.sh` imports a native classic Python Blombooru PostgreSQL
+database into the production Blombooru-rs instance. It always runs a dry-run
+first; with `--apply` it backs up the target database, stops `blombooru.service`,
+runs the `--merge` import and restarts the service with a health check.
+
+```bash
+sh migrate-from-classic.sh \
+  --source-db 'postgres://user:pass@classic-db-host:5432/blombooru'
+# after reviewing the dry-run:
+sh migrate-from-classic.sh \
+  --source-db 'postgres://user:pass@classic-db-host:5432/blombooru' --apply
+```
+
+Existing Rust media matched by normalized path or SHA-256 are left untouched;
+only missing tags/links are added. Absent classic media are added with their
+metadata and tags. The `original/` files must be shared or present under the
+detected media mount (`--media-dir` override available). The production image
+must already include `migrate-classic` (update/rebuild it first), and the
+source database must be reachable from the application's Podman network.
+A `pre-classic-import-*.dump` backup is written under the persistent backups
+directory before the import.
+
 ## Podman without Compose
 
 Create the host directories first:

@@ -32,6 +32,7 @@ $flatFiles = @(
     'deploy-quadlet.sh',
     'install-postgres-gpu.sh',
     'install-postgres.sh',
+    'migrate-from-classic.sh',
     'install-quadlet.sh',
     'LICENSE',
     'ACKNOWLEDGEMENTS.md',
