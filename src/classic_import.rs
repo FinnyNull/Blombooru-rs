@@ -21,13 +21,18 @@ Options:
   --data-dir <PATH>    Optional Blombooru-rs data directory for the resumable
                        hash_index.json cache (default: DATA_DIR when set)
   --dry-run            Validate source, files, hashes and target without writing
+  --merge              Allow a non-empty target: existing media matched by
+                       normalized path or SHA-256 stay unchanged and only
+                       missing tags/links are added; absent classic media are
+                       added with their metadata and tags
   --help, -h           Show this help
 
 The source database must have the classic Blombooru 2.1.0 schema
-(blombooru_media, blombooru_tags, ...). Target rows must be empty; a real run
-applies Blombooru-rs migrations automatically. Legacy hashes are converted to
-SHA-256 from originals under --media-dir, and media/... paths are normalized to
-original/... paths. Files are only read, never copied or modified.";
+(blombooru_media, blombooru_tags, ...). Target rows must be empty unless
+--merge is used; a real run applies Blombooru-rs migrations automatically.
+Legacy hashes are converted to SHA-256 from originals under --media-dir, and
+media/... paths are normalized to original/... paths. Files are only read,
+never copied or modified.";
 
 type ImportResult<T> = Result<T, String>;
 
@@ -44,6 +49,7 @@ struct CliOptions {
     media_dir: PathBuf,
     data_dir: Option<PathBuf>,
     dry_run: bool,
+    merge: bool,
 }
 
 fn env_nonempty(name: &str) -> Option<String> {
@@ -60,6 +66,7 @@ impl CliOptions {
         let mut media_dir = env_nonempty("MEDIA_DIR").map(PathBuf::from);
         let mut data_dir = env_nonempty("DATA_DIR").map(PathBuf::from);
         let mut dry_run = false;
+        let mut merge = false;
         let mut index = 0;
 
         while index < args.len() {
@@ -74,6 +81,7 @@ impl CliOptions {
                     return Ok(None);
                 }
                 "--dry-run" if inline.is_none() => dry_run = true,
+                "--merge" if inline.is_none() => merge = true,
                 "--target-db" | "--source-db" | "--media-dir" | "--data-dir" => {
                     let value = match inline {
                         Some(value) if !value.trim().is_empty() => value,
@@ -109,6 +117,7 @@ impl CliOptions {
             media_dir,
             data_dir,
             dry_run,
+            merge,
         }))
     }
 }
@@ -149,24 +158,23 @@ async fn run(options: CliOptions) -> ImportResult<()> {
         ));
     }
 
-    let target_initialized = target_schema_present(&target).await?;
-    if options.dry_run {
-        if target_initialized {
-            let used = target_row_count(&target).await?;
-            if used > 0 {
-                return Err(target_not_empty(used));
-            }
-        }
-    } else {
+    let mut target_initialized = target_schema_present(&target).await?;
+    if !options.dry_run {
         sqlx::migrate!("./migrations")
             .run(&target)
             .await
             .map_err(|error| format!("failed to apply target database migrations: {error}"))?;
-        let used = target_row_count(&target).await?;
-        if used > 0 {
-            return Err(target_not_empty(used));
-        }
+        target_initialized = true;
     }
+    let used_target_rows = if target_initialized {
+        target_row_count(&target).await?
+    } else {
+        0
+    };
+    if used_target_rows > 0 && !options.merge {
+        return Err(target_not_empty(used_target_rows));
+    }
+    let merge_existing = options.merge && used_target_rows > 0;
 
     let data = load_and_prepare(
         &source,
@@ -187,12 +195,27 @@ async fn run(options: CliOptions) -> ImportResult<()> {
             "Hashes: {} converted to SHA-256, {} already SHA-256",
             data.hashes_converted, data.hashes_unchanged
         );
-        if target_initialized {
+        if merge_existing {
+            let plan = plan_merge(&target, &data).await?;
+            println!("{}", merge_plan_line(&plan));
+            println!("Target: merge mode (existing media unchanged; missing tags/media added)");
+        } else if target_initialized {
             println!("Target: schema initialized and empty");
         } else {
             println!("Target: schema not initialized (a real run applies migrations)");
         }
         println!("Dry run complete; no changes made.");
+        return Ok(());
+    }
+
+    if merge_existing {
+        let stats = merge_into_target(&target, &data).await?;
+        println!("Merged classic Blombooru data into Blombooru-rs");
+        println!("  {}", merge_plan_line(&stats));
+        println!(
+            "  hashes_converted={} hashes_unchanged={}",
+            data.hashes_converted, data.hashes_unchanged
+        );
         return Ok(());
     }
 
@@ -224,7 +247,7 @@ async fn run(options: CliOptions) -> ImportResult<()> {
 
 fn target_not_empty(used: i64) -> String {
     format!(
-        "target Blombooru-rs tables already contain rows ({used} total); run this import against an empty target schema"
+        "target Blombooru-rs tables already contain rows ({used} total); use --merge to add missing tags/media to an existing library, or run against an empty target schema"
     )
 }
 
@@ -829,6 +852,360 @@ async fn load_and_prepare(
         hashes_converted,
         hashes_unchanged,
     })
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct MergeStats {
+    media_existing: usize,
+    media_added: usize,
+    tags_existing: usize,
+    tags_added: usize,
+    tag_links_added: usize,
+    tag_links_existing: usize,
+}
+
+fn merge_plan_line(stats: &MergeStats) -> String {
+    format!(
+        "Merge: media_existing={} media_added={} tags_existing={} tags_added={} tag_links_added={} tag_links_existing={}",
+        stats.media_existing,
+        stats.media_added,
+        stats.tags_existing,
+        stats.tags_added,
+        stats.tag_links_added,
+        stats.tag_links_existing
+    )
+}
+
+struct ExistingTarget {
+    media_by_path: HashMap<String, i64>,
+    media_by_hash: HashMap<String, i64>,
+    tags_by_name: HashMap<String, i64>,
+}
+
+fn tag_key(name: &str) -> String {
+    name.trim().to_lowercase()
+}
+
+async fn load_existing_target(conn: &mut PgConnection) -> ImportResult<ExistingTarget> {
+    let media_rows = sqlx::query("SELECT id, path, hash FROM media ORDER BY id")
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|error| format!("reading existing target media: {error}"))?;
+    let mut media_by_path = HashMap::new();
+    let mut media_by_hash = HashMap::new();
+    for row in media_rows {
+        use sqlx::Row;
+        let id: i64 = row.get("id");
+        let path: String = row.get("path");
+        let hash: String = row.get("hash");
+        media_by_path.entry(path).or_insert(id);
+        media_by_hash
+            .entry(hash.trim().to_ascii_lowercase())
+            .or_insert(id);
+    }
+    let tag_rows = sqlx::query("SELECT id, name FROM tags ORDER BY id")
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(|error| format!("reading existing target tags: {error}"))?;
+    let mut tags_by_name = HashMap::new();
+    for row in tag_rows {
+        use sqlx::Row;
+        let id: i64 = row.get("id");
+        let name: String = row.get("name");
+        tags_by_name.entry(tag_key(&name)).or_insert(id);
+    }
+    Ok(ExistingTarget {
+        media_by_path,
+        media_by_hash,
+        tags_by_name,
+    })
+}
+
+async fn load_existing_link_keys(
+    conn: &mut PgConnection,
+    media_ids: &[i64],
+) -> ImportResult<HashSet<(i64, String)>> {
+    let mut links = HashSet::new();
+    if media_ids.is_empty() {
+        return Ok(links);
+    }
+    let rows = sqlx::query(
+        "SELECT mt.media_id, t.name FROM media_tags mt \
+         JOIN tags t ON t.id = mt.tag_id WHERE mt.media_id = ANY($1)",
+    )
+    .bind(media_ids.to_vec())
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(|error| format!("reading existing target media tags: {error}"))?;
+    for row in rows {
+        use sqlx::Row;
+        let media_id: i64 = row.get("media_id");
+        let name: String = row.get("name");
+        links.insert((media_id, tag_key(&name)));
+    }
+    Ok(links)
+}
+
+#[derive(Hash, PartialEq, Eq)]
+enum MergeMediaRef {
+    Existing(i64),
+    New(i64),
+}
+
+async fn plan_merge(target: &PgPool, data: &SourceData) -> ImportResult<MergeStats> {
+    let mut conn = target
+        .acquire()
+        .await
+        .map_err(|error| format!("could not acquire target connection: {error}"))?;
+    let existing = load_existing_target(&mut conn).await?;
+    let mut stats = MergeStats::default();
+
+    let mut source_tag_key: HashMap<i64, String> = HashMap::new();
+    let mut planned_new_tags: HashSet<String> = HashSet::new();
+    for tag in &data.tags {
+        let key = tag_key(&tag.name);
+        source_tag_key.insert(tag.id, key.clone());
+        if existing.tags_by_name.contains_key(&key) {
+            stats.tags_existing += 1;
+        } else if planned_new_tags.insert(key) {
+            stats.tags_added += 1;
+        }
+    }
+
+    let mut media_refs: HashMap<i64, MergeMediaRef> = HashMap::new();
+    let mut existing_media_ids = Vec::new();
+    for media in &data.media {
+        let matched = existing
+            .media_by_path
+            .get(&media.normalized_path)
+            .copied()
+            .or_else(|| existing.media_by_hash.get(&media.target_hash).copied());
+        if let Some(id) = matched {
+            stats.media_existing += 1;
+            existing_media_ids.push(id);
+            media_refs.insert(media.source.id, MergeMediaRef::Existing(id));
+        } else {
+            stats.media_added += 1;
+            media_refs.insert(media.source.id, MergeMediaRef::New(media.source.id));
+        }
+    }
+
+    let existing_links = load_existing_link_keys(&mut conn, &existing_media_ids).await?;
+    let mut added_keys: HashSet<(MergeMediaRef, String)> = HashSet::new();
+    for link in &data.media_tags {
+        let Some(media_ref) = media_refs.get(&link.media_id) else {
+            continue;
+        };
+        let Some(tag_key) = source_tag_key.get(&link.tag_id) else {
+            continue;
+        };
+        if let MergeMediaRef::Existing(id) = media_ref {
+            if existing_links.contains(&(*id, tag_key.clone())) {
+                stats.tag_links_existing += 1;
+                continue;
+            }
+        }
+        let dedupe_ref = match media_ref {
+            MergeMediaRef::Existing(id) => MergeMediaRef::Existing(*id),
+            MergeMediaRef::New(source_id) => MergeMediaRef::New(*source_id),
+        };
+        if added_keys.insert((dedupe_ref, tag_key.clone())) {
+            stats.tag_links_added += 1;
+        }
+    }
+    Ok(stats)
+}
+
+async fn merge_into_target(target: &PgPool, data: &SourceData) -> ImportResult<MergeStats> {
+    let mut tx = target
+        .begin()
+        .await
+        .map_err(|error| format!("could not start target transaction: {error}"))?;
+    let stats = merge_conn(&mut tx, data).await?;
+    tx.commit()
+        .await
+        .map_err(|error| format!("could not commit merged data: {error}"))?;
+    Ok(stats)
+}
+
+async fn merge_conn(conn: &mut PgConnection, data: &SourceData) -> ImportResult<MergeStats> {
+    let now = Utc::now();
+    let existing = load_existing_target(conn).await?;
+    let mut stats = MergeStats::default();
+
+    let mut tag_ids_by_key = existing.tags_by_name;
+    let mut source_tag_target: HashMap<i64, i64> = HashMap::new();
+    for tag in &data.tags {
+        let key = tag_key(&tag.name);
+        if let Some(&target_id) = tag_ids_by_key.get(&key) {
+            source_tag_target.insert(tag.id, target_id);
+            stats.tags_existing += 1;
+            continue;
+        }
+        let category = target_category(tag.category.as_deref())?;
+        let rating = if tag.rating.is_some() {
+            Some(target_rating(tag.rating.as_deref())?)
+        } else {
+            None
+        };
+        let target_id: i64 = sqlx::query_scalar(
+            "INSERT INTO tags (name, category, rating, post_count, created_at) \
+             VALUES ($1, $2::text::tag_category_enum, $3::text::rating_enum, 0, $4) RETURNING id",
+        )
+        .bind(&tag.name)
+        .bind(category)
+        .bind(rating)
+        .bind(tag.created_at.unwrap_or(now))
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(|error| format!("inserting new tag {:?}: {error}", tag.name))?;
+        tag_ids_by_key.insert(key, target_id);
+        source_tag_target.insert(tag.id, target_id);
+        stats.tags_added += 1;
+    }
+
+    let mut source_media_target: HashMap<i64, i64> = HashMap::new();
+    let mut new_media_parents: Vec<(i64, Option<i64>)> = Vec::new();
+    for media in &data.media {
+        let matched = existing
+            .media_by_path
+            .get(&media.normalized_path)
+            .copied()
+            .or_else(|| existing.media_by_hash.get(&media.target_hash).copied());
+        if let Some(target_id) = matched {
+            source_media_target.insert(media.source.id, target_id);
+            stats.media_existing += 1;
+            continue;
+        }
+        let new_id = insert_generated_media(conn, media, now).await?;
+        source_media_target.insert(media.source.id, new_id);
+        new_media_parents.push((new_id, media.source.parent_id));
+        stats.media_added += 1;
+    }
+
+    for (new_id, parent_source_id) in new_media_parents {
+        if let Some(parent_target_id) =
+            parent_source_id.and_then(|source_id| source_media_target.get(&source_id).copied())
+        {
+            sqlx::query("UPDATE media SET parent_id = $1 WHERE id = $2")
+                .bind(parent_target_id)
+                .bind(new_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(|error| format!("linking parent for merged media {new_id}: {error}"))?;
+        }
+    }
+
+    for link in &data.media_tags {
+        let Some(&media_id) = source_media_target.get(&link.media_id) else {
+            continue;
+        };
+        let Some(&tag_id) = source_tag_target.get(&link.tag_id) else {
+            continue;
+        };
+        let result = sqlx::query(
+            "INSERT INTO media_tags (media_id, tag_id, implied, implied_by) \
+             VALUES ($1, $2, $3, $4) ON CONFLICT (media_id, tag_id) DO NOTHING",
+        )
+        .bind(media_id)
+        .bind(tag_id)
+        .bind(link.implied)
+        .bind(link.implied_by.clone())
+        .execute(&mut *conn)
+        .await
+        .map_err(|error| format!("merging tag link ({media_id}, {tag_id}): {error}"))?;
+        if result.rows_affected() > 0 {
+            stats.tag_links_added += 1;
+        } else {
+            stats.tag_links_existing += 1;
+        }
+    }
+
+    sqlx::query(
+        "UPDATE tags t SET post_count = COALESCE(counts.n, 0) \
+         FROM (SELECT t2.id, count(mt.media_id)::integer AS n FROM tags t2 \
+               LEFT JOIN media_tags mt ON mt.tag_id = t2.id GROUP BY t2.id) counts \
+         WHERE counts.id = t.id AND t.post_count <> COALESCE(counts.n, 0)",
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(|error| format!("recomputing tag post counts: {error}"))?;
+
+    for sql in [
+        "SELECT setval(pg_get_serial_sequence('media', 'id'), COALESCE((SELECT max(id) FROM media), 0) + 1, false)",
+        "SELECT setval(pg_get_serial_sequence('tags', 'id'), COALESCE((SELECT max(id) FROM tags), 0) + 1, false)",
+    ] {
+        sqlx::query_scalar::<_, i64>(sql)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|error| format!("resetting id sequence: {error}"))?;
+    }
+
+    sqlx::query(
+        "INSERT INTO catalog_revision (id, rev) VALUES (1, 1) \
+         ON CONFLICT (id) DO UPDATE SET rev = catalog_revision.rev + 1",
+    )
+    .execute(&mut *conn)
+    .await
+    .map_err(|error| format!("bumping catalog revision: {error}"))?;
+
+    Ok(stats)
+}
+
+async fn insert_generated_media(
+    conn: &mut PgConnection,
+    media: &PreparedMedia,
+    now: DateTime<Utc>,
+) -> ImportResult<i64> {
+    let uploaded_at = media.source.uploaded_at.unwrap_or(now);
+    let custom_date = media.source.custom_date.unwrap_or(uploaded_at);
+    let share_uuid = media
+        .source
+        .share_uuid
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(|value| Uuid::parse_str(value).ok());
+    let mime_type = media
+        .source
+        .mime_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("application/octet-stream");
+    sqlx::query_scalar(
+        "INSERT INTO media (filename, path, transcoded_path, thumbnail_path, hash, phash, \
+            file_type, mime_type, file_size, width, height, duration, rating, uploaded_at, \
+            custom_date, is_shared, share_uuid, share_ai_metadata, share_language, source, \
+            description, parent_sort_position) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7::text::media_type_enum, $8, $9, $10, $11, $12, \
+            $13::text::rating_enum, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING id",
+    )
+    .bind(&media.source.filename)
+    .bind(&media.normalized_path)
+    .bind(&media.normalized_transcoded_path)
+    .bind(&media.normalized_thumbnail_path)
+    .bind(&media.target_hash)
+    .bind(&media.source.phash)
+    .bind(media.file_type)
+    .bind(mime_type)
+    .bind(media.file_size)
+    .bind(media.source.width)
+    .bind(media.source.height)
+    .bind(media.source.duration)
+    .bind(media.rating)
+    .bind(uploaded_at)
+    .bind(custom_date)
+    .bind(media.source.is_shared.unwrap_or(false))
+    .bind(share_uuid)
+    .bind(media.source.share_ai_metadata.unwrap_or(false))
+    .bind(&media.source.share_language)
+    .bind(&media.source.source)
+    .bind(&media.source.description)
+    .bind(media.source.parent_sort_position)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(|error| format!("inserting merged media {}: {error}", media.normalized_path))
 }
 
 fn counts_line(data: &SourceData) -> String {
