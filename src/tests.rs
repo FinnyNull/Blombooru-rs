@@ -35,16 +35,6 @@ fn password_hashes_round_trip() {
 }
 
 #[test]
-fn verifies_and_flags_legacy_python_password_hash() {
-    let legacy = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff$86aefdbdc9af283e541aec8b2464e7610aa9b02603047e0bbf0f14198b705cb8";
-    assert!(verify_password("correct horse battery staple", legacy));
-    assert!(!verify_password("wrong password", legacy));
-    assert!(crate::auth::is_legacy_password_hash(legacy));
-    let current = hash_password("correct horse battery staple").unwrap();
-    assert!(!crate::auth::is_legacy_password_hash(&current));
-}
-
-#[test]
 fn sanitizes_upload_filenames() {
     assert_eq!(sanitize_filename("../../cats/photo:1.jpg"), "photo_1.jpg");
     assert_eq!(sanitize_filename(".."), "upload");
@@ -398,15 +388,9 @@ async fn custom_themes_and_job_registry_work() {
     let themes = crate::custom_themes::list(&state).await;
     assert_eq!(themes.len(), 1);
     let id = themes[0]["id"].as_str().unwrap().to_owned();
-    let bundle = crate::custom_themes::export(&state, &id).unwrap();
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bundle)).unwrap();
-    let mut css = String::new();
-    std::io::Read::read_to_string(&mut archive.by_name("theme.css").unwrap(), &mut css).unwrap();
-    assert!(css.contains("color: red"));
-    let manifest: serde_json::Value =
-        serde_json::from_reader(archive.by_name("theme.json").unwrap()).unwrap();
-    assert_eq!(manifest["name"], "My Theme");
-    assert_eq!(manifest["is_dark"], true);
+    assert!(crate::custom_themes::export(&state, &id)
+        .unwrap()
+        .contains("color: red"));
     crate::custom_themes::delete(&state, &id).await.unwrap();
     assert!(crate::custom_themes::list(&state).await.is_empty());
 

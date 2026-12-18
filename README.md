@@ -214,31 +214,6 @@ $env:PORT = "8080"; $env:DEMO_MODE = "true"; cargo run
 Drop images into `data/media/original` (or set `MEDIA_DIR`) and open
 <http://localhost:8080>. Settings and tags are stored as JSON under `data/`.
 
-## Migrating from Python Blombooru
-
-Already have an upstream Python Blombooru PostgreSQL database and media
-library? Reuse its `media/` directory as this app's `MEDIA_DIR`, make the old
-`blombooru_*` tables available in the same PostgreSQL database (reuse the old
-`pgdata` volume or restore a `pg_dump`), start Blombooru-rs once so it applies
-its own migrations, stop the web app, then run:
-
-```bash
-sh deploy/migrate-from-python.sh --dry-run   # from a source checkout
-sh deploy/migrate-from-python.sh             # copies rows and normalizes paths
-```
-
-The script copies media rows, tags/AI tags, aliases, implications, albums,
-users and API keys without touching the legacy `blombooru_*` tables. Pass
-`--media-dir /path/to/old/media` when the legacy database uses classic
-32-character MD5 media hashes (normal Blombooru databases); the script hashes
-the originals to SHA-256 for the Rust schema. Restart the app and log in with
-the old username/password; legacy PBKDF2 hashes are upgraded to Argon2 on first
-login. On a fresh install, the onboarding page's **Import Backup** panel can
-also restore a classic full backup ZIP. See
-`deploy/IMPORT_FROM_BLOMBOORU.md` (or `IMPORT_FROM_BLOMBOORU.md` in release
-packages) for the complete user walkthrough, and `deploy/README-LINUX.md` for
-connection options and details.
-
 ## Configuration
 
 Everything is environment-based. [`.env.example`](.env.example) documents every

@@ -373,58 +373,7 @@ the GPU image.
 > the CUDA path is verified by compilation and unit tests only — please check
 > the status endpoint and log line on your host after deployment.
 
-## 9. Migrating from the Python Blombooru database
-
-For a complete user walkthrough see `IMPORT_FROM_BLOMBOORU.md` in the app
-package (or `deploy/IMPORT_FROM_BLOMBOORU.md` in a source checkout).
-
-Run `migrate-from-python.sh` from the app directory to copy an existing Python
-Blombooru PostgreSQL database into the Rust schema without rescanning or
-re-running AI tagging. The script is also included in release packages. The
-legacy database should be at the upstream Python 2.1.0 schema; start the Python
-app once against an older database so its own column migrations run first.
-
-1. Keep a backup of the old Python `pgdata`/database and `media/` directory.
-   Point the new PostgreSQL service at a copy of the old `pgdata/` (or restore
-   the old `pg_dump` into the new database), and use the old `media/` directory
-   as `/srv/blombooru/media`; it already has the expected `original/`,
-   `thumbnails/` and `transcoded/` layout.
-2. Start the new stack once so Blombooru-rs migrations create the target
-   tables alongside the legacy `blombooru_*` tables, then stop the web app:
-
-   ```bash
-   cd /srv/blombooru/app
-   sh install-postgres-gpu.sh          # or install-postgres.sh
-   systemctl --user stop blombooru.service
-   ```
-
-3. Dry-run and then run the migration (it auto-detects the
-   `blombooru-postgres` Podman container; `PG_CONTAINER=NAME` and
-   `DATABASE_URL=...` are also supported). The `--media-dir` argument is
-   required for normal classic databases so their 32-character MD5 media
-   hashes can be converted to SHA-256 from the original files:
-
-   ```bash
-   sh migrate-from-python.sh --dry-run --media-dir /srv/blombooru/media
-   sh migrate-from-python.sh --media-dir /srv/blombooru/media
-   ```
-
-4. Restart the app and log in with the old admin credentials:
-
-   ```bash
-   systemctl --user start blombooru.service
-   ```
-
-Legacy PBKDF2 password hashes upgrade to Argon2 on first login. The script
-copies media rows, tags/AI tags, aliases, implications, albums, users, API keys
-and booru configurations, normalizes `media/...` paths, converts MD5 media
-hashes to SHA-256, and leaves the old tables untouched. Run **Generate Missing
-Thumbnails** afterwards if old thumbnails were not carried over. On a fresh
-instance you can also restore a classic full backup ZIP from the onboarding
-page's **Import Backup** panel. See `deploy/README-LINUX.md` for full details
-and Docker Compose examples.
-
-## 10. Updating to a new package
+## 9. Updating to a new package
 
 Do not delete `data/`, `media/` or `pgdata/`.
 
@@ -458,7 +407,7 @@ sh install-quadlet.sh
 
 ---
 
-## 11. Quick reference
+## 10. Quick reference
 
 ```bash
 # status / logs

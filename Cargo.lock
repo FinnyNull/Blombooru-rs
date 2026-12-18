@@ -346,7 +346,6 @@ dependencies = [
  "futures-util",
  "globset",
  "hex",
- "hmac",
  "http",
  "image",
  "infer",

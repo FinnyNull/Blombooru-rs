@@ -747,16 +747,6 @@ async fn backup_json(state: &AppState) -> AppResult<Vec<u8>> {
         })
         .collect::<Vec<_>>();
     let settings = backup_settings(state).await?;
-    let booru_config = state
-        .inner
-        .settings
-        .read()
-        .await
-        .extra
-        .get("booru_configs")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
 
     let backup = json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -766,7 +756,7 @@ async fn backup_json(state: &AppState) -> AppResult<Vec<u8>> {
         "media": media,
         "albums": albums,
         "tag_implications": implications,
-        "booru_config": booru_config,
+        "booru_config": [],
         "custom_themes": themes,
         "settings": settings,
     });

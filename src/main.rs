@@ -1,7 +1,6 @@
 mod ai_tagger;
 mod auth;
 mod backup;
-mod backup_import;
 mod cache;
 mod config;
 mod custom_background;
@@ -321,7 +320,6 @@ async fn auth_gate(
             "/api/instance-info"
                 | "/api/admin/login"
                 | "/api/admin/onboarding"
-                | "/api/admin/onboarding/import"
                 | "/api/admin/first-run"
                 | "/api/search/syntax-guide"
                 | "/api/changelog"

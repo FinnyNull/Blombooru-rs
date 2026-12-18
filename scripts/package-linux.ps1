@@ -36,11 +36,9 @@ $flatFiles = @(
     'LICENSE',
     'ACKNOWLEDGEMENTS.md',
     'backup.sh',
-    'migrate-from-python.sh',
     'blombooru-backup.service',
     'blombooru-backup.timer',
     'README-LINUX.md',
-    'IMPORT_FROM_BLOMBOORU.md',
     'run.sh',
     'start.sh',
     'UPDATE.md'

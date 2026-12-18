@@ -22,7 +22,6 @@ flate2 = "1.0"
 futures-util = "0.3"
 globset = "0.4"
 hex = "0.4"
-hmac = "0.13"
 http = "1.6"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff", "avif", "rayon"] }
 infer = "0.22"
